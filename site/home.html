@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Search</title> <!-- Replaced by page_title below. -->
+    <script>
+        // This page is a template: the pipeline fills in these values.
+        const page_title = @@PAGE_TITLE@@;
+        const source_label = @@SOURCE_LABEL@@; // May be empty, like the next two.
+        const source_url = @@SOURCE_URL@@;
+        const how_page = @@HOW_PAGE@@;
+        const indices = @@INDICES@@;
+
+        document.title = page_title;
+    </script>
+    <style>
+        /* Matches the search pages */
+        body {
+            background-color: #f8f9fa;
+            color: #333;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            margin: 0;
+            padding: 40px 20px;
+        }
+
+        h1 {
+            color: #212529;
+            font-weight: 700;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2rem;
+        }
+
+        #content {
+            max-width: 700px;
+            margin: 0 auto;
+        }
+
+        .index-card {
+            background: #ffffff;
+            border: 1px solid #dee2e6;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            padding: 20px;
+        }
+
+        .index-card a {
+            color: #1a0dab;
+            font-size: 1.2rem;
+            font-weight: 600;
+            text-decoration: none;
+            overflow-wrap: anywhere;
+        }
+
+        .index-card a:hover {
+            text-decoration: underline;
+        }
+
+        .index-details {
+            color: #6c757d;
+            font-size: 0.95rem;
+        }
+    </style>
+</head>
+<body>
+    <h1 id="heading"></h1>
+
+    <div id="content">
+        <p>Choose a set of documents to search:</p>
+        <div id="indices"></div>
+        <p id="how" hidden><a id="how-link">How it works</a></p>
+    </div>
+
+    <script>
+        const heading = document.getElementById('heading');
+        if (source_label && source_url) {
+            const link = document.createElement('a');
+            link.href = source_url;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.textContent = source_label;
+            heading.append('Search of ', link, ' PDF documents');
+        } else {
+            heading.textContent = page_title;
+        }
+        document.getElementById('how-link').href = how_page;
+        document.getElementById('how').hidden = !how_page;
+
+        for (const index of indices) {
+            const card = document.createElement('div');
+            card.className = 'index-card';
+            const link = document.createElement('a');
+            link.href = index.page;
+            link.textContent = index.label;
+            const details = document.createElement('div');
+            details.className = 'index-details';
+            details.textContent = `${index.file_count.toLocaleString('en-US')} files, `
+                + `${index.searchable_count.toLocaleString('en-US')} of them searchable. `
+                + `Last change: ${index.last_change_date}`;
+            card.append(link, details);
+            document.getElementById('indices').append(card);
+        }
+    </script>
+</body>
+</html>

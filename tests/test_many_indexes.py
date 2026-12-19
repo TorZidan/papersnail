@@ -1,0 +1,227 @@
+"""Tests of the shared defaults, the check for conflicts, and run-all."""
+import contextlib
+import io
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+from indexer import runner
+from indexer.config import check_conflicts, load_config
+from indexer.errors import ConfigError
+from tests.test_pipeline import PAGEFIND, make_pdf
+
+
+class ManyIndexesTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.configs = self.dir / "configs"
+        self.configs.mkdir()
+        self.defaults = {
+            "root": str(self.dir / "indices/{name}"),
+            "steps": {
+                "acquire": {"type": "rsync", "include": ["*.pdf"], "max_delete": 7},
+                "ocr": {"type": "none"},
+                "extract": {"type": "pdf_to_html", "workers": 2},
+                "index": {"type": "pagefind", "binary": PAGEFIND, "site": {"title": "Shared title"}},
+                "publish": {"type": "rclone"},
+            },
+        }
+        self.write("defaults", self.defaults)
+        for name in ("one", "two"):
+            make_pdf(self.dir / "source" / name / f"{name}.pdf", f"words of {name} " * 10)
+            self.write(name, self.index(name))
+
+    def index(self, name, files_path=None, short_name=None, **publish):
+        return {"name": name, "steps": {
+            "acquire": {"source": f"{self.dir}/source/{name}/"},
+            "index": {"files_path": files_path or f"pdf/{name}", "short_name": short_name or name,
+                      "site": {"source_label": "L", "source_url": "https://example.org"}},
+            "publish": {"destination": f"{self.dir}/site", **publish}}}
+
+    def write(self, name, data):
+        (self.configs / f"{name}.yaml").write_text(yaml.safe_dump(data))
+
+    def command(self, *args):
+        """Returns (exit code, stdout, stderr)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = runner.main([str(a) for a in args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_defaults_are_combined_and_overridden(self):
+        data = self.index("one", transfers=3)
+        data["steps"]["acquire"]["include"] = ["*.txt"]
+        self.write("one", data)
+        cfg = load_config(self.configs / "one.yaml")
+        self.assertEqual(cfg.root, self.dir / "indices/one")
+        self.assertEqual(cfg.steps["acquire"]["max_delete"], 7)
+        self.assertEqual(cfg.steps["acquire"]["include"], ["*.txt"])
+        self.assertEqual(cfg.steps["publish"]["transfers"], 3)
+        self.assertEqual(cfg.steps["index"]["site"]["title"], "Shared title")
+
+    def test_other_step_type_ignores_the_defaults_of_that_step(self):
+        data = self.index("one")
+        data["steps"]["acquire"] = {"type": "command", "command": "true"}
+        self.write("one", data)
+        self.assertEqual(load_config(self.configs / "one.yaml").steps["acquire"],
+                         {"type": "command", "command": "true"})
+
+    def test_name_is_not_allowed_in_defaults(self):
+        self.write("defaults", {**self.defaults, "name": "x"})
+        with self.assertRaises(ConfigError):
+            load_config(self.configs / "one.yaml")
+
+    def test_show_prints_a_complete_configuration(self):
+        code, out, _ = self.command("show", self.configs / "one.yaml")
+        self.assertEqual(code, 0)
+        alone = self.dir / "alone.yaml"
+        alone.write_text(out)
+        self.assertEqual(load_config(alone).as_dict(), load_config(self.configs / "one.yaml").as_dict())
+
+    def test_conflicts(self):
+        site = f"{self.dir}/site"
+        cases = {
+            "name": {**self.index("two"), "name": "one", "root": str(self.dir / "elsewhere")},
+            "root": {**self.index("two"), "root": str(self.dir / "indices/one")},
+            "root inside": {**self.index("two"), "root": str(self.dir / "indices/one/sub")},
+            "published folder: same files": self.index("two", files_path="pdf/one"),
+            "published folder: files inside": self.index("two", files_path="pdf/one/sub"),
+            "published folder: same short name": self.index("two", short_name="one"),
+            "published folder: site inside": self.index("two", destination=f"{site}/pdf/one"),
+        }
+        for label, data in cases.items():
+            self.write("two", data)
+            for name in ("one", "two"):
+                with self.subTest(label, name=name):
+                    code, _, err = self.command("run", self.configs / f"{name}.yaml")
+                    self.assertEqual(code, runner.BAD_CONFIG)
+                    self.assertIn(label.split()[0], err)
+        self.assertFalse((self.dir / "indices").exists())
+
+    def test_similar_destinations_are_no_conflict(self):
+        for other in ({"files_path": "pdf/one-more", "destination": "r:bucket"},
+                      {"files_path": "pdf/one", "short_name": "one", "destination": "other:bucket"},
+                      {"files_path": "pdf/one", "short_name": "one", "destination": "r:bucket2"},
+                      {"files_path": "pdf/one", "short_name": "one", "destination": "r:bucket/folder"}):
+            self.write("one", self.index("one", destination="r:bucket"))
+            self.write("two", self.index("two", **other))
+            check_conflicts(self.configs / "one.yaml", load_config(self.configs / "one.yaml"))
+
+    def test_broken_file_does_not_stop_the_others(self):
+        (self.configs / "broken.yaml").write_text("name: [")
+        self.assertEqual(self.command("run", self.configs / "one.yaml", "--until", "ocr")[0], 0)
+        code, _, err = self.command("run-all", self.configs)
+        self.assertEqual(code, runner.FAILED)
+        self.assertIn("broken.yaml: CONFIGURATION ERROR", err)
+        for name in ("one", "two"):
+            self.assertTrue((self.dir / f"site/pdf/{name}/{name}.pdf").is_file())
+
+    def test_indexes_at_one_destination_leave_each_other_alone(self):
+        def files():
+            return {str(p.relative_to(self.dir / "site")): p.read_bytes()
+                    for p in (self.dir / "site").rglob("*") if p.is_file()}
+
+        (self.dir / "site/pdf/unrelated").mkdir(parents=True)
+        (self.dir / "site/favicon.ico").write_text("icon")
+        (self.dir / "site/pdf/unrelated/x.pdf").write_text("x")
+        self.assertEqual(self.command("run", self.configs / "one.yaml")[0], 0)
+        only_one = files()
+        self.assertEqual(self.command("run", self.configs / "two.yaml")[0], 0)
+        both = files()
+        for name, content in only_one.items():
+            if name not in ("index.html", "pdf-viewer.html"):  # These list all indexes.
+                self.assertEqual(both[name], content, name)
+        for name in ("index-one.html", "index-two.html", "pdf-viewer.html", "pdf/one/one.pdf", "pdf/two/two.pdf",
+                     "index/one/pagefind-entry.json", "index/two/pagefind-entry.json"):
+            self.assertIn(name, both)
+
+        # A change in "one", with a file deleted, touches only files of "one".
+        make_pdf(self.dir / "source/one/new.pdf", "entirely new " * 10)
+        (self.dir / "source/one/one.pdf").unlink()
+        self.assertEqual(self.command("run", self.configs / "one.yaml")[0], 0)
+        after = files()
+        changed = {n for n in both.keys() | after.keys() if both.get(n) != after.get(n)}
+        self.assertTrue({"pdf/one/one.pdf", "pdf/one/new.pdf"} <= changed)
+        for name in changed:
+            self.assertTrue(name.startswith(("pdf/one/", "index/one/")) or name in ("index-one.html", "index.html"), name)
+
+    def test_home_page_lists_the_published_indexes(self):
+        page = self.dir / "site/index.html"
+        self.command("run", self.configs / "one.yaml")
+        self.command("run", self.configs / "two.yaml", "--until", "index")
+        self.assertIn('"page": "index-one.html"', page.read_text())
+        self.assertNotIn("index-two.html", page.read_text())
+        self.command("run", self.configs / "two.yaml")
+        text = page.read_text()
+        self.assertIn('"page": "index-one.html"', text)
+        self.assertIn('"page": "index-two.html"', text)
+        self.assertIn('"file_count": 1', text)
+        self.assertNotIn("@@", text)
+
+        # Other indexes that only check for work do not change it, and "home" restores it.
+        page.write_text("damaged")
+        self.assertEqual(self.command("home", self.configs, "--preview", self.dir / "preview")[0], 0)
+        self.assertEqual((self.dir / "preview/index.html").read_text(), text)
+        self.assertEqual(page.read_text(), "damaged")
+        self.assertEqual(self.command("home", self.configs)[0], 0)
+        self.assertEqual(page.read_text(), text)
+
+    def test_shared_pages(self):
+        self.defaults["home"] = {"title": "All <of> it", "how_page": "about.html"}
+        self.write("defaults", self.defaults)
+        self.assertEqual(self.command("run", self.configs / "one.yaml")[0], runner.BAD_CONFIG)  # No about.html
+        (self.configs / "about.html").write_text("my text")
+        self.assertEqual(self.command("run-all", self.configs)[0], 0)
+        self.assertEqual((self.dir / "site/how.html").read_text(), "my text")
+        self.assertIn('const page_title = "All \\u003cof> it";', (self.dir / "site/index.html").read_text())
+        self.assertIn('const how_page = "how.html";', (self.dir / "site/index-one.html").read_text())
+        viewer = (self.dir / "site/pdf-viewer.html").read_text()
+        for name in ("one", "two"):
+            self.assertIn(f'{{"files_path": "pdf/{name}", "source_url": "https://example.org"}}', viewer)
+
+    def test_home_page_failure_is_retried(self):
+        with mock.patch("indexer.home.write_pages", side_effect=OSError("simulated")):
+            self.assertEqual(self.command("run", self.configs / "one.yaml")[0], runner.FAILED)
+        self.assertEqual(self.command("run", self.configs / "one.yaml")[0], 0)
+        self.assertTrue((self.dir / "site/index.html").is_file())
+
+    def test_other_files_in_output_are_not_published(self):
+        (self.dir / "indices/one/output").mkdir(parents=True)
+        (self.dir / "indices/one/output/notes.html").write_text("private")
+        self.assertEqual(self.command("run", self.configs / "one.yaml")[0], 0)
+        self.assertFalse((self.dir / "site/notes.html").exists())
+
+    def test_run_all(self):
+        self.assertEqual(self.command("run-all", self.configs, "--until", "extract")[0], 0)
+        self.assertFalse((self.dir / "site").exists())
+        code, _, err = self.command("run-all", self.configs)
+        self.assertEqual(code, 0)
+        self.assertIn("2 of 2", err)
+        self.assertEqual(self.command("run-all", self.configs, "--quiet"), (0, "", ""))
+
+        shutil.rmtree(self.dir / "source/one")
+        make_pdf(self.dir / "source/two/new.pdf", "new words " * 10)
+        code, _, err = self.command("run-all", self.configs, "--quiet")
+        self.assertEqual(code, runner.FAILED)
+        self.assertIn("one.yaml: FAILED", err)
+        self.assertTrue((self.dir / "site/pdf/two/new.pdf").is_file())
+
+    def test_interrupt_stops_run_all(self):
+        with mock.patch("indexer.steps.acquire.Acquire.run", side_effect=KeyboardInterrupt) as run:
+            code, _, err = self.command("run-all", self.configs)
+        self.assertEqual(code, runner.INTERRUPTED)
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("1 of 2", err)
+
+    def test_run_all_without_indexes(self):
+        for folder in (self.dir / "source", self.dir / "missing"):
+            self.assertEqual(self.command("run-all", folder)[0], runner.BAD_CONFIG)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,1304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Reader with search and highlighting</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css">
+
+    <style>
+        body {
+            background-color: #525659;
+            margin: 0;
+            padding: 0;
+            display: flex;
+            height: 100vh;
+            font-family: sans-serif;
+            overflow: hidden; 
+        }
+
+        #app-container {
+            display: flex;
+            width: 100%;
+            height: 100%;
+        }
+
+        #sidebar {
+            width: 250px;
+            background-color: #2c2f33;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            transition: width 0.3s ease, min-width 0.3s ease;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.2);
+            z-index: 20;
+            overflow: hidden;
+            min-width: 250px; 
+        }
+
+        #sidebar.collapsed {
+            width: 0;
+            min-width: 0;
+            border-right: none;
+        }
+
+        #sidebar-content {
+            width: 250px;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+        }
+
+        #sidebar-header {
+            padding: 15px;
+            background-color: #202225;
+            font-weight: bold;
+            border-bottom: 1px solid #1e1e1e;
+            font-size: 14px;
+        }
+
+        #sidebar-search-container {
+            position: relative;
+        }
+
+        #search-icon {
+            position: absolute; 
+            right: 20px; 
+            pointer-events: none; 
+            color: #888; 
+            transition: opacity 0.2s; 
+            font-size: 25px;
+        }
+
+        #search-results {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            overflow-y: auto;
+            flex-grow: 1;
+        }
+
+        #search-results li {
+            padding: 12px 15px;
+            cursor: pointer;
+            border-radius: 8px;
+            margin: 4px 8px;
+            transition: background 0.2s;
+            font-size: 14px;
+            background-color: #3a3d42;
+        }
+
+        #search-results li:hover {
+            background-color: #202225;
+        }
+        
+        #search-results li.active {
+            background-color: #3e8e41;
+            font-weight: bold;
+        }
+
+        #exact-phrase-checkbox {
+            margin-right: 8px;
+            cursor: pointer;
+            width: 14px;
+            height: 14px;
+            appearance: checkbox;
+            -webkit-appearance: checkbox;
+            accent-color: #3e8e41;
+        }
+
+        #main-content {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            position: relative;
+        }
+
+        #filename-header {
+            background-color: #2c2f33;
+            color: #ffffff;
+            /* Small vertical padding: the buttons below carry the height, so the header
+               stays as tall as #sidebar-header (~48px) without a big empty gap around them. */
+            padding: 5px 20px;
+            font-size: 14px;
+            font-weight: bold;
+            border-bottom: 1px solid #1e1e1e;
+            white-space: nowrap;
+            overflow: hidden;
+            /* Never let the flex column squeeze this below its natural height:
+               with 'overflow: hidden' its automatic min-size is 0, so it would shrink
+               and clip the close button (top/bottom border) when the page list is tall. */
+            flex-shrink: 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+        }
+
+        #filename-display {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+        }
+
+        #filename-header-close {
+            background: none;
+            border: 1px solid #ffffff;
+            color: #ffffff;
+            cursor: pointer;
+            z-index: 15;
+            /* 11px + 2*11px + 2px border = 35px: same height as the Download button,
+               so the two buttons look balanced and fill the header. */
+            font-size: 11px;
+            line-height: 1;
+            padding: 11px 8px;
+            border-radius: 3px;
+        }
+
+        /* Download + X buttons, spaced 30px apart, pushed to the right of the header */
+        .filename-header-actions {
+            display: flex;
+            align-items: center;
+            gap: 30px;
+        }
+
+        /* Compact like the X button, so the header stays as tall as #sidebar-header
+           (a full-size toolbar button would stretch it taller). */
+        #download-pdf, #view-source {
+            font-size: 14px; /* same as the toolbar buttons (e.g. "First"), which use the generic 'button' rule */
+            line-height: 1;
+            /* 14px + 2*11px = 36px: the button fills the header (which has only 5px vertical
+               padding), so there is no big empty gap above/below it, and the header stays
+               as tall as #sidebar-header. */
+            padding: 11px 8px;
+            border-radius: 3px;
+        }
+
+        #viewer-container {
+            flex-grow: 1;
+            /* Always reserve the vertical scrollbar (overflow-y: scroll), not just when
+               content overflows (overflow: auto). Otherwise the first page is sized while
+               the scrollbar does not exist yet (clientWidth is then wider), and after the
+               pages are added the scrollbar appears and the first page is ~15px too wide,
+               overlapping/clipped at the scrollbar. */
+            overflow-y: scroll;
+            overflow-x: auto;
+            display: block;
+            position: relative;
+        }
+
+        #pages-wrapper {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            padding: 10px;
+        }
+
+        .pdf-page {
+            position: relative;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.3);
+            background-color: white;
+            flex: none;
+        }
+
+        .page-placeholder {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #999;
+            font-size: 16px;
+            pointer-events: none;
+        }
+
+        .pdf-canvas { display: block; }
+
+        .textLayer {
+            position: absolute;
+            left: 0;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            overflow: hidden;
+            opacity: 1; 
+            line-height: 1;
+        }
+
+        .textLayer span {
+            color: transparent; 
+            position: absolute;
+            white-space: pre;
+            cursor: text;
+            transform-origin: 0% 0%;
+            background-color: transparent; 
+        }
+
+        .highlight {
+            background-color: rgba(255, 255, 0, 0.6) !important;
+            color: transparent !important;
+            mix-blend-mode: multiply;
+            display: inline-block;
+            transform: scale(1.0, 1.0); 
+            z-index: 1;
+            border-radius: 1px;
+        }
+
+        #toolbar {
+            background-color: #323639;
+            color: white;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between; 
+            align-items: center; 
+            box-shadow: 0 -2px 5px rgba(0,0,0,0.2);
+            z-index: 10;
+            flex-shrink: 0;
+        }
+
+        .toolbar-group {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .fit-label {
+            color: white;
+            font-size: 14px;
+        }
+
+        /* Segmented control: the 3 fit-mode buttons sit flush together, the active one is highlighted */
+        .fit-buttons {
+            display: flex;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+
+        .fit-btn {
+            padding: 8px 14px;
+            border: none;
+            border-right: 1px solid #2c2f33;
+            border-radius: 0;
+            background-color: #525659;
+            color: white;
+        }
+
+        .fit-btn:last-child {
+            border-right: none;
+        }
+
+        .fit-btn:hover {
+            background-color: #5f6468;
+        }
+
+        .fit-btn.active {
+            background-color: #4CAF50;
+        }
+
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+
+        button:hover { background-color: #45a049; }
+        button:focus { outline: none; }
+        button:disabled { background-color: #666; }
+
+        #page-info { font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <div id="app-container">
+        <div id="sidebar">
+            <div id="sidebar-content">
+                <div id="sidebar-header">Search Results for</div>
+                <div id="sidebar-search-container" style="padding: 10px; border-bottom: 1px solid #1e1e1e;">
+                    <div style="position: relative;">
+                        <input type="text" id="sidebar-search-input" style="width: 100%; padding: 8px; padding-right: 45px; box-sizing: border-box; background-color: #3a3d42; border: 1px solid white; color: white; border-radius: 4px;" placeholder="Search as you type ...">
+                        <button id="clear-search" style="position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 0 8px; font-size: 11px; height: 24px; display: none; border: none; border-radius: 4px; cursor: pointer;">Clear</button>
+                    </div>
+                    <div style="margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: #ccc;">
+                        <input type="checkbox" id="exact-phrase-checkbox" title="When checked, show only results that contain the exact search text (and its relevant 'stems', like plurals)">
+                        <label for="exact-phrase-checkbox" style="cursor: pointer;" title="When checked, show only results that contain the exact search text (and its relevant 'stems', like plurals)">Exact phrase</label>
+                    </div>
+                </div>
+                <div id="sidebar-nav-container" style="padding: 10px; border-bottom: 1px solid #1e1e1e; display: flex; justify-content: center; gap: 10px;">
+                    <button id="prev-search-result" disabled>Previous</button>
+                    <button id="next-search-result" disabled>Next</button>
+                </div>
+                <ul id="search-results">
+                    <li style="cursor: default;">No search term.</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="main-content">
+            <div id="filename-header">
+                <span id="filename-display"></span>
+                <div class="filename-header-actions">
+                    <button id="view-source" hidden>View the original</button>
+                    <button id="download-pdf">Download</button>
+                    <button id="filename-header-close">X</button>
+                </div>
+            </div>
+            <div id="viewer-container">
+                <div id="pages-wrapper"></div>
+            </div>
+
+            <div id="toolbar">
+                <div class="toolbar-group">
+                    <button id="toggle-sidebar">❮ Hide</button>
+                </div>
+                <div class="toolbar-group" style="flex-grow: 1; justify-content: center;">
+                    <button id="frst-page" disabled>First</button>
+                    <button id="prev-page" disabled>Previous</button>
+                    <span id="page-info">Page <span id="page-num"></span> of <span id="page-count"></span></span>
+                    <button id="next-page" disabled>Next</button>
+                    <button id="last-page" disabled>Last</button>
+                </div>
+                <div class="toolbar-group" style="margin-right: 30px;">
+                    <span class="fit-label">Fit:</span>
+                    <div class="fit-buttons">
+                        <button id="fit-width-btn" class="fit-btn">Width</button>
+                        <button id="fit-height-btn" class="fit-btn">Height</button>
+                        <button id="fit-both-btn" class="fit-btn active">Both</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // Set to false to make page-to-page navigation instant (no smooth-scroll animation)
+        const SMOOTH_PAGE_TRANSITIONS = false;
+
+        const cleanupSearchQuery = (s) => s.trim().replace(/[-.&]/g, ' ').replace(/[\p{P}\p{S}]/gu, '');
+
+        const generateExactSearchQueryVariants = (s) => {
+            const cleanedQuery = cleanupSearchQuery(s);
+            const words = cleanedQuery.split(/\s+/).filter(w => w.length > 0);
+            if (words.length === 0) return [];
+            let variants = [];
+            words.forEach(word => {
+                let wordStems = [];
+                stemSearchWord(word).forEach(stemmedVariant => wordStems.push(stemmedVariant));
+                variants.push(wordStems);
+            });
+            console.log(`Generated  exact search variants for "${s}":`, variants);
+            return variants;
+        };
+
+        const generateNonExactSearchQueryVariants = (s) => {
+            const cleanedQuery = cleanupSearchQuery(s);
+            const words = cleanedQuery.split(/\s+/).filter(w => w.length > 0);
+            if (words.length === 0) return [];
+            let variants = [];
+            words.forEach(word => {
+                let wordVariants = new Set();
+                stemSearchWord(word).forEach(stemmedVariant => wordVariants.add(stemmedVariant));
+                // Disabled the "inverse fallback" prefix generation (matching document words that are a
+                // prefix of the query word, e.g. it finds "basic" when searching for "basicsdfsdfsdfsdfasdf").
+                // A similar change was made in the Pagefind sources, in file pagefind_web/src/search.rs, 
+                // function find_word_extensions(). There is no good reason to tolerate this madness.
+                // for (let i = word.length; i >= 3; i--) {
+                //     wordVariants.add(word.substring(0, i));
+                // }
+                variants.push(Array.from(wordVariants));
+            });
+            console.log(`Generated non-exact search variants for "${s}":`, variants);
+            return variants;
+        };
+
+        const removeEdFromEndOfWord = (word) => {
+            if (word.endsWith("eed")) return word.slice(0, -1);
+            const doubleConsonantRegex = /([^aeiou])\1ed$/i;
+            if (doubleConsonantRegex.test(word)) return word.slice(0, -3);
+            const silentERegex = /[^aeiou]ed$/i;
+            if (silentERegex.test(word)) {
+                const stem = word.slice(0, -2);
+                const commonFullEdRemoval = ["work", "walk", "jump", "ask"]; 
+                if (commonFullEdRemoval.includes(stem)) return stem;
+                return word.slice(0, -1);
+            }
+            return word.endsWith("ed") ? word.slice(0, -2) : word;
+        };
+
+        // The deStemSearchWord function reverses common English morphological transformations, such as removing past tense "-ed", present participle "-ing", and plural "-s" suffixes, to obtain the base form of a word.
+        // Note that it cannot handle some words with irregular plural forms (e.g. "children" -> "child"). We cold hard-code these exceptions if needed.
+        const deStemSearchWord = (searchWord) => {
+            let term = searchWord.toLowerCase();
+            if (term.length <= 3) return term;
+            if (term.endsWith("ies") && term.length > 4) 
+                return term.slice(0, -3) + "y"; // "studies" -> "study"
+            if (term.endsWith("ing") && term.length > 5) {
+                term = term.slice(0, -3);
+                if (term.length > 1 && term[term.length - 1] === term[term.length - 2] && !/[aeiou]/.test(term[term.length - 1])) {
+                    // De-double a doubled consonant ("running" -> "run"); leave doubled vowels alone ("seeing" -> "see")
+                    term = term.slice(0, -1);
+                } else if (term.length === 3 && /^[^aeiou][aeiou][^aeiou]$/.test(term)) {
+                    // Re-add the silent "e" dropped before "-ing" ("timing" -> "time", "making" -> "make").
+                    // Only when no consonant was de-doubled above ("running" -> "run", not "rune").
+                    term += "e";
+                }
+                return term;
+            }
+            term = removeEdFromEndOfWord(term);
+            if (term.endsWith("s") && !term.endsWith("ss") && !term.endsWith("us") && term.length > 3) {
+                // Sibilants take "-es" ("boxes" -> "box", "watches" -> "watch", "buses" -> "bus")
+                if (/(s|x|z|ch|sh)es$/.test(term)) return term.slice(0, -2);
+                return term.slice(0, -1);
+            }
+            return term;
+        };
+
+        // The stemSearchWord function generates various morphological variants of a search word, including plurals, past tense, and present participle forms, based on English spelling rules.
+        const stemSearchWord = (searchWord) => {
+            const term = deStemSearchWord(searchWord);
+            if (term.length <= 2) return [searchWord, term];
+            const variants = new Set([term, searchWord]);
+            // Sibilants ("box", "watch", "bus") take "-es" for the plural, not "-s"
+            if (/(s|x|z|ch|sh)$/.test(term)) variants.add(term + "es");
+            else variants.add(term + "s");
+            if (term.endsWith("y") && !/[aeiou]y$/.test(term)) {
+                // Example: "study" -> "studies", "studied", "studying"
+                const root = term.slice(0, -1);
+                variants.add(root + "ies");
+                variants.add(root + "ied");
+                variants.add(term + "ing");
+            } else if (term.endsWith("e")) {
+                // Stems ending in "e" take "-d"/"-ing" ("time" -> "timed", "timing"), not "-ed"/"-es"
+                variants.add(term + "d");
+                // A single final "e" drops before "-ing" ("time" -> "timing"); "ee" keeps it ("see" -> "seeing")
+                variants.add(term.endsWith("ee") ? term + "ing" : term.slice(0, -1) + "ing");
+            } else {
+                variants.add(term + "ed");
+                variants.add(term + "ing");
+                variants.add(term + "es");
+                // Consonant is only doubled after a single short vowel ("run" -> "running");
+                // never after "e" ("open" -> "opening"), s/x/z ("bus" -> "buses", "box" -> "boxing"),
+                // or a double vowel ("cook" -> "cooking")
+                if (/[^aeiou][aiou][bcdfghjklmnpqrtvw]$/.test(term)) {
+                    const doubled = term + term.slice(-1);
+                    variants.add(doubled + "ing");
+                    variants.add(doubled + "ed");
+                }
+            }
+            // console.log(`stemSearchWord: searchWord="${searchWord}", term="${term}", variants=`, Array.from(variants));
+            return Array.from(variants);
+        };
+
+        const VIEWER_PADDING = 10; // must match the padding of #pages-wrapper
+
+        // Page fit mode: 'fit-width', 'fit-height', or 'fit-both' (controlled by the Fit: buttons in the toolbar)
+        let PAGE_FIT_MODE = 'fit-both';
+
+        const getPageScale = (page) => {
+            const viewport = page.getViewport({ scale: 1 });
+            const availableWidth = viewerContainer.clientWidth - 2 * VIEWER_PADDING;
+            const availableHeight = viewerContainer.clientHeight - 2 * VIEWER_PADDING;
+            const widthScale = availableWidth / viewport.width;
+            const heightScale = availableHeight / viewport.height;
+            if (PAGE_FIT_MODE === 'fit-height') return heightScale;
+            if (PAGE_FIT_MODE === 'fit-both') return Math.min(widthScale, heightScale);
+            return widthScale; // 'fit-width' (default)
+        };
+
+        const updateUrlParam = (paramName, paramValue) => {
+            const url = new URL(window.location.href);
+            url.searchParams.set(paramName, paramValue);
+            history.replaceState({}, '', url.toString());
+        };
+
+        const removeUrlParam = (paramName) => {
+            const url = new URL(window.location.href);
+            url.searchParams.delete(paramName);
+            history.replaceState({}, '', url.toString());
+        };
+
+        let lastSearchResults = new Map(); 
+        const pageDivs = new Map();          // pageNum -> .pdf-page div
+        const pageCanvases = new Map();      // pageNum -> <canvas>
+        const pageTextLayers = new Map();    // pageNum -> text-layer <div>
+        const pageTextDivs = new Map();      // pageNum -> text-layer span elements
+        const pageItemToSpan = new Map();    // pageNum -> Map(text item index -> text-layer span)
+        const pageScales = new Map();        // pageNum -> scale the page placeholder was sized with
+        const renderedPages = new Set();     // pageNums whose canvas is fully rendered
+        const pageRenderTasks = new Map();   // pageNum -> in-flight render task
+        let pageDivsArray = [];              // .pdf-page divs in page order
+        let pagesIntersectionObserver = null;
+        let pendingMatchScrollPage = -1;     // pageNum for which the first search match should be scrolled into view once it's rendered
+
+        const renderPage = (pageNum) => {
+            if (renderedPages.has(pageNum) || pageRenderTasks.has(pageNum)) return;
+            const pageDiv = pageDivs.get(pageNum);
+            const canvas = pageCanvases.get(pageNum);
+            const textLayerDiv = pageTextLayers.get(pageNum);
+            if (!pageDiv || !canvas || !textLayerDiv) return;
+
+            const task = { cancelled: false, renderTask: null };
+            pageRenderTasks.set(pageNum, task);
+
+            (async () => {
+                try {
+                    const page = await pdfDoc.getPage(pageNum);
+                    if (task.cancelled) return;
+                    const scale = pageScales.get(pageNum);
+                    const viewport = page.getViewport({ scale: scale });
+
+                    canvas.width = viewport.width;
+                    canvas.height = viewport.height;
+                    textLayerDiv.innerHTML = '';
+                    textLayerDiv.style.setProperty('--scale-factor', scale);
+
+                    task.renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport });
+                    await task.renderTask.promise;
+                    if (task.cancelled) return;
+
+                    renderedPages.add(pageNum);
+                    const placeholder = pageDiv.querySelector('.page-placeholder');
+                    if (placeholder) placeholder.style.display = 'none';
+
+                    const textContent = await page.getTextContent();
+                    const textDivs = [];
+                    const textLayer = pdfjsLib.renderTextLayer({
+                        textContentSource: textContent,
+                        container: textLayerDiv,
+                        viewport: viewport,
+                        textDivs: textDivs
+                    });
+                    await textLayer.promise;
+                    if (task.cancelled) return;
+
+                    pageTextDivs.set(pageNum, textDivs);
+
+                    // Map each text item index to its text-layer span. pdf.js only creates
+                    // a span for items with a defined `str` (marked-content items are
+                    // skipped), so the span array is not index-aligned with the items
+                    // array - build the mapping explicitly instead of assuming it.
+                    const itemToSpan = new Map();
+                    let divCounter = 0;
+                    textContent.items.forEach((item, itemIdx) => {
+                        if (item.str !== undefined) {
+                            itemToSpan.set(itemIdx, textDivs[divCounter]);
+                            divCounter++;
+                        }
+                    });
+                    pageItemToSpan.set(pageNum, itemToSpan);
+
+                    applyHighlightingOnPage(pageNum);
+                    if (pendingMatchScrollPage === pageNum) maybeScrollToFirstMatch(pageNum); // make the first match visible if it is below the fold
+                } catch (err) {
+                    if (err.name !== 'RenderingCancelledException' && !task.cancelled) console.error(err);
+                } finally {
+                    if (pageRenderTasks.get(pageNum) === task) pageRenderTasks.delete(pageNum);
+                }
+            })();
+        };
+
+        const reapplyHighlightingToRenderedPages = () => {
+            renderedPages.forEach(pn => applyHighlightingOnPage(pn));
+        };
+
+        const clearHighlightsOnPage = (pageNum) => {
+            const divs = pageTextDivs.get(pageNum);
+            if (!divs) return;
+            divs.forEach(span => {
+                span.querySelectorAll('.highlight').forEach(h => {
+                    // Capture the parent first: after replaceChild() the highlight span
+                    // is detached and h.parentNode is null.
+                    const parent = h.parentNode;
+                    parent.replaceChild(document.createTextNode(h.textContent), h);
+                    parent.normalize();
+                });
+            });
+        };
+
+        const applyHighlightingOnPage = (pageNum) => {
+            const currentRenderedTextDivs = pageTextDivs.get(pageNum);
+            if (!currentRenderedTextDivs || currentRenderedTextDivs.length === 0) return;
+
+            const matches = lastSearchResults.get(pageNum) || [];
+            if (matches.length === 0) { clearHighlightsOnPage(pageNum); return; }
+
+            // Remove any highlights left over from a previous search term first:
+            // spans that matched the old term but not the new one are skipped below,
+            // so without this their stale highlights would linger.
+            clearHighlightsOnPage(pageNum);
+
+            // 1. Identify all global word indices that are part of a match
+            const matchingGlobalIndices = new Set();
+            matches.forEach(m => {
+                for (let k = 0; k < m.length; k++) {
+                    matchingGlobalIndices.add(m.startIndex + k);
+                }
+            });
+
+            // 2. Map spans (itemIndex) to their corresponding words in the global index
+            const spanDataMap = new Map();
+            parsed_text_of_pdf_doc.forEach((wordObj, globalIdx) => {
+                if (wordObj.pageNumber === pageNum) {
+                    if (!spanDataMap.has(wordObj.itemIndex)) {
+                        spanDataMap.set(wordObj.itemIndex, []);
+                    }
+                    spanDataMap.get(wordObj.itemIndex).push({ globalIdx, wordObj });
+                }
+            });
+
+            // 3. Process each affected span and reconstruct its HTML
+            const itemToSpan = pageItemToSpan.get(pageNum);
+            spanDataMap.forEach((wordsInSpan, spanIdx) => {
+                // Use the explicit item-index -> span mapping (falls back to direct
+                // indexing when the mapping is unavailable).
+                const targetSpan = itemToSpan ? itemToSpan.get(spanIdx) : currentRenderedTextDivs[spanIdx];
+                if (!targetSpan) return;
+
+                // Only bother reconstructing if this specific span contains a match
+                const hasMatch = wordsInSpan.some(w => matchingGlobalIndices.has(w.globalIdx));
+                if (!hasMatch) return;
+
+                const originalText = targetSpan.textContent;
+                // Split text while keeping delimiters (spaces, dots, etc.)
+                const tokens = originalText.split(/([\s.-]+)/);
+                let wordPointer = 0;
+                let newHtml = "";
+
+                tokens.forEach(token => {
+                    if (token.length === 0) return;
+
+                    const isDelimiter = /[\s.-]+/.test(token);
+                    const cleaned = token.replace(/[\p{P}\p{S}]/gu, '');
+                    
+                    // Match the word-detection logic used in build_parsed_text_of_pdf_doc
+                    if (!isDelimiter && cleaned.length > 0 && wordPointer < wordsInSpan.length) {
+                        const currentWordMeta = wordsInSpan[wordPointer];
+                        if (matchingGlobalIndices.has(currentWordMeta.globalIdx)) {
+                            newHtml += `<span class="highlight">${token}</span>`;
+                        } else {
+                            newHtml += token;
+                        }
+                        wordPointer++;
+                    } else {
+                        newHtml += token;
+                    }
+                });
+
+                targetSpan.innerHTML = newHtml;
+            });
+        };
+
+        const scrollToPage = (pageNum, smooth = SMOOTH_PAGE_TRANSITIONS) => {
+            const pageDiv = pageDivs.get(pageNum);
+            if (!pageDiv) return;
+            if (pageNum === 1) {
+                // scrollIntoView(block: 'start') would align the top of the page div with the
+                // top of the viewport, leaving scrollTop at the wrapper's 10px top padding -
+                // the scrollbar would sit slightly below its top position. Page 1 goes to 0.
+                viewerContainer.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+            } else {
+                pageDiv.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+            }
+        };
+
+        const goToPage = (pageNum, scrollToFirstMatch = false) => {
+            if (!pdfDoc || pageNum < 1 || pageNum > pdfDoc.numPages) return;
+            currentPageNum = pageNum;
+            updateToolbarState();
+            pendingMatchScrollPage = scrollToFirstMatch ? pageNum : -1;
+            scrollToPage(pageNum);
+            if (scrollToFirstMatch && pageTextDivs.has(pageNum)) {
+                maybeScrollToFirstMatch(pageNum); // page already rendered: adjust right away
+            }
+        };
+
+        const whenScrollSettles = () => new Promise(resolve => {
+            if (!SMOOTH_PAGE_TRANSITIONS) { resolve(); return; }
+            let timer = null;
+            const finish = () => {
+                viewerContainer.removeEventListener('scroll', onScroll);
+                resolve();
+            };
+            const onScroll = () => {
+                clearTimeout(timer);
+                timer = setTimeout(finish, 200);
+            };
+            viewerContainer.addEventListener('scroll', onScroll);
+            timer = setTimeout(finish, 200);
+        });
+
+        // After scrolling to the top of a page, scroll a bit further down if the first search match on the page is not visible yet
+        const maybeScrollToFirstMatch = async (pageNum) => {
+            try {
+                const matches = lastSearchResults.get(pageNum);
+                const textDivs = pageTextDivs.get(pageNum);
+                if (!matches || matches.length === 0 || !textDivs) return;
+                const wordObj = parsed_text_of_pdf_doc[matches[0].startIndex];
+                const span = wordObj ? textDivs[wordObj.itemIndex] : null;
+                if (!span) return;
+                await whenScrollSettles();
+                if (pendingMatchScrollPage !== pageNum) return; // the user navigated away in the meantime
+                const containerRect = viewerContainer.getBoundingClientRect();
+                const spanRect = span.getBoundingClientRect();
+                if (spanRect.bottom <= containerRect.bottom) return; // the first match is already visible
+                const target = viewerContainer.scrollTop + (spanRect.top - containerRect.top) - containerRect.height * 0.3;
+                viewerContainer.scrollTo({ top: Math.max(0, target), behavior: SMOOTH_PAGE_TRANSITIONS ? 'smooth' : 'auto' });
+            } finally {
+                if (pendingMatchScrollPage === pageNum) pendingMatchScrollPage = -1;
+            }
+        };
+
+        const showPrevPage = () => goToPage(currentPageNum - 1);
+        const showNextPage = () => goToPage(currentPageNum + 1);
+        const showFrstPage = () => goToPage(1);
+        const showLastPage = () => goToPage(pdfDoc.numPages);
+
+        const showPrevSearchResult = () => {
+            if (currentPageNum == firstSearchResultPageNum) return false;
+            const items = Array.from(searchResultsList.querySelectorAll('li[data-page-number]'));
+            if (items.length === 0) return false;
+            let nextIndex = -1;
+            const currentItemIndex = items.findIndex(item => item.dataset.pageNumber == currentPageNum);
+            if (currentItemIndex === -1) {
+                for (let i = items.length - 1; i >= 0; i--) {
+                    if (parseInt(items[i].dataset.pageNumber) < currentPageNum) { nextIndex = i; break; }
+                }
+                if (nextIndex === -1) nextIndex = items.length - 1; 
+            } else if (currentItemIndex > 0) {
+                nextIndex = currentItemIndex - 1;
+            }
+            if (nextIndex !== -1) {
+                goToPage(parseInt(items[nextIndex].dataset.pageNumber), true);
+                items[nextIndex].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                return true;
+            }
+            return false;
+        };
+
+        const showNextSearchResult = () => {
+            if (currentPageNum == lastSearchResultPageNum) return false;
+            const items = Array.from(searchResultsList.querySelectorAll('li[data-page-number]'));
+            if (items.length === 0) return false;
+            let nextIndex = -1;
+            const currentItemIndex = items.findIndex(item => item.dataset.pageNumber == currentPageNum);
+            if (currentItemIndex === -1) {
+                nextIndex = items.findIndex(item => parseInt(item.dataset.pageNumber) > currentPageNum);
+                if (nextIndex === -1) nextIndex = 0;
+            } else if (currentItemIndex < items.length - 1) {
+                nextIndex = currentItemIndex + 1;
+            }
+            if (nextIndex !== -1) {
+                goToPage(parseInt(items[nextIndex].dataset.pageNumber), true);
+                items[nextIndex].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                return true;
+            }
+            return false;
+        };
+
+        document.getElementById('toggle-sidebar').addEventListener('click', () => {
+            const sidebar = document.getElementById('sidebar');
+            const toggleBtn = document.getElementById('toggle-sidebar');
+            sidebar.classList.toggle('collapsed');
+            toggleBtn.textContent = sidebar.classList.contains('collapsed') ? 'Show Search Results' : '❮ Hide';
+            setTimeout(() => { if (pdfDoc) rebuildAllPages(); }, 350);
+        });
+
+        document.getElementById('exact-phrase-checkbox').addEventListener('change', (e) => {
+            exactPhraseCheckboxState = e.target.checked;
+            if (exactPhraseCheckboxState) updateUrlParam('exact', ''); else removeUrlParam('exact');
+            searchDocumentForTerm(searchInput.value.trim(), true, exactPhraseCheckboxState);
+        });
+
+        let resizeDebounceTimer = null;
+        window.addEventListener('resize', () => {
+            if (!pdfDoc) return;
+            clearTimeout(resizeDebounceTimer);
+            resizeDebounceTimer = setTimeout(() => rebuildAllPages(), 250);
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+            if (e.key === 'ArrowUp') { e.preventDefault(); showPrevPage(); }
+            else if (e.key === 'ArrowDown') { e.preventDefault(); showNextPage(); }
+            else if (e.key === 'Home') { e.preventDefault(); showFrstPage(); }
+            else if (e.key === 'End') { showLastPage(); }
+            else if (e.key === 'PageDown' || e.key === 'ArrowRight') { if (showNextSearchResult()) e.preventDefault(); }
+            else if (e.key === 'PageUp' || e.key === 'ArrowLeft') { if (showPrevSearchResult()) e.preventDefault(); }
+        });
+
+        const doExactSearch = (text, searchTerm) => {
+            console.log('Performing exact search for:', searchTerm);
+            const matchesMap = new Map();
+            const textLen = text.length;
+            const termLen = searchTerm.length;
+            if (termLen === 0 || textLen === 0 || termLen > textLen) return matchesMap;
+
+            const hasCommonWord = (termOptions, textOptions) => {
+                for (let i = 0; i < termOptions.length; i++) {
+                    const lowerTerm = termOptions[i].toLowerCase();
+                    for (let j = 0; j < textOptions.length; j++) {
+                        if (lowerTerm === textOptions[j].toLowerCase()) return true;
+                    }
+                }
+                return false;
+            }
+
+            for (let i = 0; i <= textLen - termLen; i++) {
+                let isMatch = true;
+                for (let j = 0; j < termLen; j++) {
+                    if (!hasCommonWord(searchTerm[j], text[i + j].words)) {
+                        isMatch = false;
+                        break;
+                    }
+                }
+                if (isMatch) {
+                    const pageNumber = text[i].pageNumber;
+                    if (!matchesMap.has(pageNumber)) matchesMap.set(pageNumber, []);
+                    matchesMap.get(pageNumber).push({
+                        startIndex: i,
+                        length: termLen,
+                        pageNumber: pageNumber
+                    });
+                }
+            }
+            return matchesMap;
+        }
+
+        const doNonExactSearch = (text, searchTerm) => {
+            const matchesMap = new Map();
+            for (const arrayOfVariants of searchTerm) {
+                for (const variant of arrayOfVariants) {
+                    const lowerVariant = variant.toLowerCase();
+                    console.log(`Searching for variant "${lowerVariant}" in the document...`);
+
+                    for (let i = 0; i < text.length; i++) {
+                        const wordObj = text[i];
+                        // Check if the variant matches either the original word or any of its stems
+                        //const isMatch = wordObj.original_in_lowercase.startsWith(lowerVariant); // ||  wordObj.words.some(stem => stem.toLowerCase().startsWith(lowerVariant));
+                        const isMatch = wordObj.original_in_lowercase == lowerVariant;
+
+                        if (isMatch) {
+                            const pageNum = wordObj.pageNumber;
+                            if (!matchesMap.has(pageNum)) {
+                                matchesMap.set(pageNum, []);
+                            }
+                            // console.log(`Found a match for variant "${lowerVariant}" on page ${pageNum}`);
+                            matchesMap.get(pageNum).push({
+                                startIndex: i,
+                                length: 1, // Individual word match
+                                pageNumber: pageNum
+                            });
+                        }
+                    }
+                    // Note: do NOT stop after the first variant that matched anywhere.
+                    // Non-exact search must collect matches for ALL variants of the term
+                    // (e.g. searching "byte" must also find "bytes").
+                }
+            }
+            return matchesMap;
+        };
+
+        const searchDocumentForTerm = async (searchQueryRaw, jumpToFirstPageFound, isExactPhrase) => {
+            const searchQuery = cleanupSearchQuery(searchQueryRaw);
+            updateUrlParam('query', searchQuery);
+            const searchId = ++currentSearchId;
+
+            if (!searchQuery) {
+                searchResultsList.innerHTML = '<li style="cursor: default; color: #aaa;">No search term.</li>';
+                firstSearchResultPageNum = -1; 
+                lastSearchResultPageNum = -1; 
+                lastSearchResults = new Map();
+                reapplyHighlightingToRenderedPages();
+                goToPage(1);
+                return;
+            }
+
+            if (stillIndexingTheText) {
+                searchResultsList.innerHTML = '<li style="cursor: default;">Still indexing the PDF document, please wait...</li>';
+                return;
+            }
+            
+            searchResultsList.innerHTML = '<li style="cursor: default;">Searching...</li>';
+            firstSearchResultPageNum = -1; 
+            lastSearchResultPageNum = -1;
+
+            if (isExactPhrase) {
+                const exactSearchQueryVariants = generateExactSearchQueryVariants(searchQuery);
+                lastSearchResults = doExactSearch(parsed_text_of_pdf_doc, exactSearchQueryVariants);
+            } else {
+                const nonExactSearchQueryVariants = generateNonExactSearchQueryVariants(searchQuery);
+                lastSearchResults = doNonExactSearch(parsed_text_of_pdf_doc, nonExactSearchQueryVariants);
+            }
+
+            let numPagesFound = 0;
+            searchResultsList.innerHTML = ''; 
+
+            for (const [pageNumber, matchesOnPage] of lastSearchResults) {
+                if (searchId !== currentSearchId) break;
+                
+                if (firstSearchResultPageNum === -1) firstSearchResultPageNum = pageNumber;
+                lastSearchResultPageNum = pageNumber;
+
+                const li = document.createElement('li');
+                li.dataset.pageNumber = pageNumber;
+                li.innerHTML = `<div style="font-weight: bold; margin-bottom: 4px;">Page ${pageNumber}</div>`;
+
+                const pageSnippets = matchesOnPage.slice(0, 3); // Limit to up-to-3 snippets per page
+                pageSnippets.forEach((m, snippetIdx) => {
+                    const contextSize = 8;
+                    const startIdx = Math.max(0, m.startIndex - contextSize);
+                    const endIdx = Math.min(parsed_text_of_pdf_doc.length, m.startIndex + m.length + contextSize);
+
+                    let excerptWords = [];
+                    for (let k = startIdx; k < endIdx; k++) {
+                        const wordObj = parsed_text_of_pdf_doc[k];
+                        const wordText = wordObj.original || wordObj.words[0];
+                        if (k >= m.startIndex && k < m.startIndex + m.length) {
+                            excerptWords.push(`<mark style="background-color: rgba(255, 255, 0, 0.6); color: #000; padding: 0 2px; border-radius: 2px;">${wordText}</mark>`);
+                        } else {
+                            excerptWords.push(wordText);
+                        }
+                    }
+
+                    const snippetDiv = document.createElement('div');
+                    snippetDiv.style.cssText = 'font-size: 12px; color: #bbb; margin-top: 4px; line-height: 1.3;';
+                    if (snippetIdx > 0) { snippetDiv.style.borderTop = '1px solid #3a3d42'; snippetDiv.style.paddingTop = '4px'; }
+                    snippetDiv.innerHTML = (startIdx > 0 ? '... ' : '') + excerptWords.join(' ') + (endIdx < parsed_text_of_pdf_doc.length ? ' ...' : '');
+                    li.appendChild(snippetDiv);
+                });
+
+                li.addEventListener('click', () => goToPage(pageNumber, true));
+                searchResultsList.appendChild(li);
+                numPagesFound++;
+
+                if (numPagesFound === 1 && jumpToFirstPageFound) {
+                    goToPage(pageNumber, true);
+                    li.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    updateSearchSidebarActiveState(currentPageNum);
+                } else if (pageNumber == currentPageNum) {
+                    li.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    updateSearchSidebarActiveState(currentPageNum);
+                }
+
+                if (numPagesFound > 1000) {
+                    const limitLi = document.createElement('li');
+                    limitLi.innerHTML = `<div style="font-weight: bold; margin-bottom: 4px;">Too many matches. Stopping at 1000 matching pages.</div>`;
+                    searchResultsList.appendChild(limitLi);
+                    break;
+                }
+            }
+
+            if (numPagesFound === 0) {
+                searchResultsList.innerHTML = '<li style="cursor: default; color: #aaa;">No matches found.</li>';
+            }
+            if (searchId === currentSearchId) reapplyHighlightingToRenderedPages(); // (re)apply or clear highlighting on all already-rendered pages
+        };
+
+        const updateSearchSidebarActiveState = (pageNum) => {
+            searchResultsList.querySelectorAll('li').forEach(item => {
+                if (item.dataset.pageNumber == pageNum) item.classList.add('active'); else item.classList.remove('active');
+            });
+        };
+
+        document.getElementById('frst-page').addEventListener('click', showFrstPage);
+        document.getElementById('prev-page').addEventListener('click', showPrevPage);
+        document.getElementById('next-page').addEventListener('click', showNextPage);
+        document.getElementById('last-page').addEventListener('click', showLastPage);
+        document.getElementById('prev-search-result').addEventListener('click', showPrevSearchResult);
+        document.getElementById('next-search-result').addEventListener('click', showNextSearchResult);
+
+        const fitModeButtons = {
+            'fit-width': document.getElementById('fit-width-btn'),
+            'fit-height': document.getElementById('fit-height-btn'),
+            'fit-both': document.getElementById('fit-both-btn')
+        };
+
+        const setPageFitMode = (mode) => {
+            if (PAGE_FIT_MODE === mode) return;
+            PAGE_FIT_MODE = mode;
+            Object.entries(fitModeButtons).forEach(([m, btn]) => btn.classList.toggle('active', m === mode));
+            if (pdfDoc) rebuildAllPages(); // re-size all pages for the new fit mode (stays on the current page)
+        };
+
+        Object.entries(fitModeButtons).forEach(([mode, btn]) => {
+            btn.addEventListener('click', () => setPageFitMode(mode));
+        });
+
+        let searchDebounceTimer;
+        document.getElementById('sidebar-search-input').addEventListener('input', (e) => {
+            clearBtn.style.display = e.target.value.length > 0 ? 'block' : 'none';
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = setTimeout(() => {
+                searchDocumentForTerm(e.target.value.trim(), true, exactPhraseCheckboxState);
+                if (pdfDoc) reapplyHighlightingToRenderedPages();
+            }, 300); 
+        });
+
+        document.getElementById('clear-search').addEventListener('click', () => {
+            searchInput.value = '';
+            clearBtn.style.display = 'none';
+            searchInput.focus();
+            searchDocumentForTerm('', true, exactPhraseCheckboxState);
+            if (pdfDoc) reapplyHighlightingToRenderedPages();
+        });
+
+        document.getElementById('download-pdf').addEventListener('click', () => {
+            if (pdfDocUrl) {
+                const link = document.createElement('a');
+                link.href = pdfDocUrl; link.download = pdfDocUrl.split('/').pop();
+                document.body.appendChild(link); link.click(); document.body.removeChild(link);
+            }
+        });
+
+
+        let pdfDoc = null, currentPageNum = 1,
+            firstSearchResultPageNum = -1, lastSearchResultPageNum = -1, currentSearchId = 0, exactPhraseCheckboxState = false;
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const pdfDocUrl = (urlParams.get('f') || urlParams.get('file') || urlParams.get('filename') || '').trim();
+
+        // Link to the same document at the place it came from. The button stays hidden if that is unknown.
+        // This page is a template: the pipeline fills in the sources, a list of {files_path, source_url}.
+        const sources = @@SOURCES@@;
+        const source = sources.find(s => pdfDocUrl.startsWith(s.files_path + '/'));
+        if (source) {
+            const sourceDocUrl = source.source_url.replace(/\/*$/, '') + pdfDocUrl.slice(source.files_path.length);
+            const viewSourceButton = document.getElementById('view-source');
+            viewSourceButton.textContent = 'View at ' + new URL(sourceDocUrl).hostname;
+            viewSourceButton.hidden = false;
+            viewSourceButton.addEventListener('click', () => window.open(sourceDocUrl, '_blank'));
+        }
+        const searchQueryFromUrlParamsRaw = (urlParams.get('q') || urlParams.get('query') || '').trim();
+        const pageNumUrlParam = urlParams.get('page');
+        if (pageNumUrlParam) {
+            const parsed = parseInt(pageNumUrlParam, 10);
+            if (!isNaN(parsed) && parsed >= 1) currentPageNum = parsed;
+        }
+        if (urlParams.has('exact')) {
+            document.getElementById('exact-phrase-checkbox').checked = true;
+            exactPhraseCheckboxState = true;
+        }
+
+        const searchResultsList = document.getElementById('search-results');
+        const viewerContainer = document.getElementById('viewer-container');
+        const pagesWrapper = document.getElementById('pages-wrapper');
+        const searchInput = document.getElementById('sidebar-search-input');
+        const pageNumDisplayDiv = document.getElementById('page-count');
+        const clearBtn = document.getElementById('clear-search');
+              
+        searchInput.value = searchQueryFromUrlParamsRaw;
+        clearBtn.style.display = searchQueryFromUrlParamsRaw.length > 0 ? 'block' : 'none';
+        document.getElementById('filename-display').textContent = pdfDocUrl.split('/').pop();
+
+        document.getElementById('filename-header-close').addEventListener('click', () => {
+            document.getElementById('filename-header').style.display = 'none';
+            if (pdfDoc) rebuildAllPages();
+        });
+        
+        let stillIndexingTheText = true;
+        let parsed_text_of_pdf_doc = [];
+        const build_parsed_text_of_pdf_doc = async () => {
+            stillIndexingTheText = true;
+            searchResultsList.innerHTML = '<li style="cursor: default;">Indexing the PDF document, please wait...</li>';
+            parsed_text_of_pdf_doc = [];
+            const maxPagNumToIndex = (pdfDoc.numPages > 2000)? 2000 : pdfDoc.numPages;
+            if (pdfDoc.numPages > maxPagNumToIndex) {
+                console.log(`Will index only the first ${maxPagNumToIndex} pages of the ${pdfDoc.numPages} pages in the PDF document.`);
+            }
+            for (let i = 1; i <= maxPagNumToIndex; i++) {
+                const page = await pdfDoc.getPage(i);
+                const textContentOnPage = await page.getTextContent();
+                textContentOnPage.items.forEach((textDiv, index) => {
+                    let strValue = textDiv.str || '\n';
+                    const div_text_split = strValue.trim().split(/[\s.-]+/);
+                    for (let word of div_text_split) {
+                        if (word.length === 0) continue;
+                        const cleanedWord = word.replace(/[\p{P}\p{S}]/gu, '');
+                        if (cleanedWord.length === 0) continue;
+                        parsed_text_of_pdf_doc.push({
+                            words: [cleanedWord],
+                            original: word,
+                            original_in_lowercase: word.toLowerCase(),
+                            pageNumber: i,
+                            itemIndex: index 
+                        });
+                    }
+                });
+            }
+            stillIndexingTheText = false;
+        }
+
+        /**
+         * Rebuild the DOM skeleton of the viewer: one .pdf-page div per PDF page, each
+         * containing an empty (0x0) canvas, an empty text layer, and a page-number
+         * placeholder. Pages are sized with the current fit mode so the scroll layout
+         * is correct before any page content is rendered; the actual content is filled
+         * in lazily by renderPage() once a page scrolls near the viewport. All page
+         * state maps are cleared and repopulated, so any previously rendered content
+         * is discarded. Yields to the event loop every 100 pages to keep the UI
+         * responsive for large documents.
+         */
+        const buildPagePlaceholders = async () => {
+            pagesWrapper.innerHTML = '';
+            pageDivs.clear();
+            pageCanvases.clear();
+            pageTextLayers.clear();
+            pageTextDivs.clear();
+            pageItemToSpan.clear();
+            pageScales.clear();
+            renderedPages.clear();
+            pageDivsArray = [];
+
+            for (let i = 1; i <= pdfDoc.numPages; i++) {
+                const page = await pdfDoc.getPage(i);
+                const scale = getPageScale(page);
+                const viewport = page.getViewport({ scale: scale });
+
+                const pageDiv = document.createElement('div');
+                pageDiv.className = 'pdf-page';
+                pageDiv.dataset.pageNumber = i;
+                pageDiv.style.width = viewport.width + 'px';
+                pageDiv.style.height = viewport.height + 'px';
+
+                const canvas = document.createElement('canvas');
+                canvas.className = 'pdf-canvas';
+                canvas.width = 0;
+                canvas.height = 0;
+
+                const textLayerDiv = document.createElement('div');
+                textLayerDiv.className = 'textLayer';
+
+                const placeholder = document.createElement('div');
+                placeholder.className = 'page-placeholder';
+                placeholder.textContent = i;
+
+                pageDiv.appendChild(canvas);
+                pageDiv.appendChild(textLayerDiv);
+                pageDiv.appendChild(placeholder);
+                pagesWrapper.appendChild(pageDiv);
+
+                pageDivs.set(i, pageDiv);
+                pageCanvases.set(i, canvas);
+                pageTextLayers.set(i, textLayerDiv);
+                pageScales.set(i, scale);
+                pageDivsArray.push(pageDiv);
+
+                if (i % 100 === 0) await new Promise(r => setTimeout(r, 0)); // keep the UI responsive
+            }
+        };
+
+        /**
+         * Set up lazy rendering PDF page: observe all page divs and render a page the first time
+         * it enters (or comes within 300px of) the visible area of viewerContainer.
+         * Each page div is unobserved right after being triggered, so a page is rendered
+         * at most once until the next rebuild. Any previously created observer is
+         * disconnected first.
+         */
+        const setupPagesIntersectionObserver = () => {
+            if (pagesIntersectionObserver) pagesIntersectionObserver.disconnect();
+            pagesIntersectionObserver = new IntersectionObserver((entries) => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        renderPage(parseInt(entry.target.dataset.pageNumber, 10));
+                        pagesIntersectionObserver.unobserve(entry.target);
+                    }
+                });
+            }, { root: viewerContainer, rootMargin: '300px 0px' });
+            pageDivsArray.forEach(div => pagesIntersectionObserver.observe(div));
+        };
+
+        /**
+         * Rebuild the entire PDF page DOM skeleton (placeholders + intersection observer) and
+         * restore the view on the page the user was looking at. Used whenever the page
+         * layout must change: initial load, sidebar toggle, window resize (debounced),
+         * and fit-mode changes. In-flight render tasks are cancelled first so stale
+         * renders never paint into the new (empty) canvases.
+         */
+        const rebuildAllPages = async () => {
+            const keepPageNum = currentPageNum; // remember where we are: rebuilding the pages resets the scroll position to the top
+            pageRenderTasks.forEach(task => {
+                task.cancelled = true;
+                if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
+            });
+            pageRenderTasks.clear();
+            await buildPagePlaceholders();
+            setupPagesIntersectionObserver();
+            scrollToPage(keepPageNum, false); // restore the view on the same page (e.g. after toggling the sidebar or resizing the window)
+            updateCurrentPageFromScroll();
+        };
+
+        const updateCurrentPageFromScroll = () => {
+            if (pageDivsArray.length === 0) return;
+            const target = viewerContainer.scrollTop + VIEWER_PADDING + 5;
+            let idx = Math.min(Math.max(currentPageNum - 1, 0), pageDivsArray.length - 1);
+            while (idx < pageDivsArray.length - 1 && pageDivsArray[idx + 1].offsetTop <= target) idx++;
+            while (idx > 0 && pageDivsArray[idx].offsetTop > target) idx--;
+            const pageNum = idx + 1;
+            if (pageNum !== currentPageNum) {
+                currentPageNum = pageNum;
+                updateToolbarState();
+            }
+        };
+
+        let scrollTicking = false;
+        viewerContainer.addEventListener('scroll', () => {
+            if (scrollTicking) return;
+            scrollTicking = true;
+            requestAnimationFrame(() => { scrollTicking = false; updateCurrentPageFromScroll(); });
+        });
+
+        const updateToolbarState = () => {
+            document.getElementById('page-num').textContent = currentPageNum;
+            document.getElementById('prev-page').disabled = currentPageNum <= 1;
+            document.getElementById('frst-page').disabled = currentPageNum <= 1;
+            document.getElementById('next-page').disabled = currentPageNum >= pdfDoc.numPages;
+            document.getElementById('last-page').disabled = currentPageNum >= pdfDoc.numPages;
+            document.getElementById('prev-search-result').disabled = (firstSearchResultPageNum === -1 || currentPageNum == firstSearchResultPageNum);
+            document.getElementById('next-search-result').disabled = (lastSearchResultPageNum === -1 || currentPageNum == lastSearchResultPageNum);
+            updateUrlParam('page', currentPageNum);
+            updateSearchSidebarActiveState(currentPageNum);
+        };
+
+        if (pdfDocUrl) {
+            searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...</li>';
+            document.body.style.cursor = 'wait';
+            pdfjsLib.getDocument(pdfDocUrl).promise.then(async (_pdfDoc) => {
+                pdfDoc = _pdfDoc;
+                pageNumDisplayDiv.textContent = pdfDoc.numPages;
+                await buildPagePlaceholders();
+                setupPagesIntersectionObserver();
+                document.body.style.cursor = 'default';
+                scrollToPage(currentPageNum, false); // jump to the page from the URL param (or page 1)
+                updateCurrentPageFromScroll();
+                // The nav buttons start out disabled in the HTML, and updateCurrentPageFromScroll()
+                // above only refreshes them when the page actually changed - so on load they would
+                // stay disabled forever. Initialize their enabled/disabled state explicitly.
+                updateToolbarState();
+                build_parsed_text_of_pdf_doc().then(() => {
+                    if (searchQueryFromUrlParamsRaw.length > 0) {
+                        searchDocumentForTerm(searchQueryFromUrlParamsRaw, !pageNumUrlParam, exactPhraseCheckboxState);
+                    } else {
+                        searchResultsList.innerHTML = '<li style="cursor: default;">No search term.</li>';
+                    }
+                });
+            }).catch(err => {
+                document.body.style.cursor = 'default';
+                pagesWrapper.innerHTML = `<div style="color:white;padding:20px;">Error: ${err.message}</div>`;
+            });
+        }
+    </script>
+</body>
+</html>

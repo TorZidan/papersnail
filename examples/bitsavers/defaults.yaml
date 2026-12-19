@@ -1,0 +1,40 @@
+# Settings shared by all indexes in this folder. An index's own file overrides them one by one;
+# lists are replaced as a whole. "pipeline.py show CONFIG" prints the combined result.
+
+root: ~/indices/{name}       # {name} is the name of the index
+
+# The home page, index.html, which lists all published indexes.
+home:
+  title: Search of Bitsavers PDF Documents
+  source_label: Bitsavers.org
+  source_url: https://bitsavers.org/pdf/
+  # how_page: how.html       # your own page about the site, in this folder
+
+steps:
+  acquire:
+    type: rsync
+    include: ["*.[pP][dD][fF]"]
+    max_delete: 50            # stop if the source suddenly loses more files than this
+
+  ocr:
+    type: none                # makes ocr/ a link to input/
+
+  extract:
+    type: pdf_to_html
+    workers: 8
+    timeout_seconds: 300      # per file
+    max_failed_percent: 2     # above this, stop before indexing
+
+  index:
+    type: pagefind
+    binary: pagefind          # a name in PATH, or a full path; ~ is your home folder
+    language: en
+    site:
+      title: Search of Bitsavers PDF Documents
+      links: []               # other indexes to link to, as {text: ..., url: ...}
+
+  publish:
+    type: rclone
+    destination: cloudflare:my-bucket    # shared: each index changes only its own folders and page
+    transfers: 20
+    max_delete: 2000

@@ -1,0 +1,16 @@
+# Everything not set here comes from defaults.yaml.
+name: bitsavers-pdf-apple
+
+steps:
+  acquire:
+    source: rsync://bitsavers.org/bitsavers/pdf/apple/
+
+  index:
+    short_name: apple         # gives index-apple.html and index/apple/
+    files_path: pdf/apple     # where the files are published
+    site:
+      source_label: Bitsavers.org/pdf/apple
+      source_url: https://bitsavers.org/pdf/apple/
+      links:
+        - text: DEC (as in "Digital Equipment Corporation") PDFs
+          url: index-dec.html

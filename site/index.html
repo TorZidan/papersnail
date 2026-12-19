@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en" data-pf-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Search</title> <!-- Replaced by page_title below. -->
+    <script>
+        // This page is a template: the pipeline replaces each placeholder between double "at" signs
+        // with a complete JavaScript value (texts already include their quotes).
+        const page_title = @@PAGE_TITLE@@;
+        const source_label = @@SOURCE_LABEL@@;
+        const source_url = @@SOURCE_URL@@;
+        const index_path = @@INDEX_PATH@@; // Where the search index is, relative to this page.
+        const how_page = @@HOW_PAGE@@; // May be empty.
+        const files_path = @@FILES_PATH@@; // Where the source files are, relative to this page.
+        const file_count = @@FILE_COUNT@@;
+        const files_size_mb = @@FILES_SIZE_MB@@;
+        const index_size_mb = @@INDEX_SIZE_MB@@;
+        const last_change_date = @@LAST_CHANGE_DATE@@;
+        const other_indices = @@OTHER_INDICES@@; // A list of {text, url}.
+
+        document.title = page_title;
+
+        // All paths are relative, so that the site works in any folder.
+        const pagefindUiCss = document.createElement('link');
+        pagefindUiCss.rel = 'stylesheet';
+        pagefindUiCss.href = index_path + '/pagefind-ui.css';
+        document.head.appendChild(pagefindUiCss);
+        const pagefindUiJs = document.createElement('script');
+        pagefindUiJs.src = index_path + '/pagefind-ui.js';
+        window.pagefindUiJsReady = new Promise((resolve, reject) => {
+            pagefindUiJs.addEventListener('load', resolve, { once: true });
+            pagefindUiJs.addEventListener('error', () => reject(new Error('Failed to load ' + pagefindUiJs.src)), { once: true });
+        });
+        document.head.appendChild(pagefindUiJs);
+    </script>
+    <style>
+        /* Global Page Styling */
+        body {
+            background-color: #f8f9fa; /* Light gray background */
+            color: #333;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            line-height: 1.6;
+            margin: 0;
+            padding: 40px 20px;
+        }
+
+        h1 {
+            color: #212529;
+            font-weight: 700;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2rem;
+        }
+
+        /* Hide a magnifying glass icon that appears in the search box when using the default Pagefind UI. */
+        .pagefind-ui__form::before {
+            display: none !important;
+        }
+
+        /* Container for the Search UI */
+        #search-container {
+            max-width: 700px;
+            margin: 0 auto;
+        }
+
+        /* Style for the exact phrase checkbox */
+        #exact-phrase-checkbox {
+            margin-right: 8px;
+            cursor: pointer;
+            width: 14px;
+            height: 14px;
+            appearance: checkbox;
+            -webkit-appearance: checkbox;
+            opacity: 1 !important;
+            display: inline-block !important;
+            accent-color: #3e8e41;
+        }
+
+        /* Search Input Styling */
+        .pagefind-ui__search-input {
+            background-color: #ffffff !important;
+            border: 1px solid #ced4da !important;
+            border-radius: 10px !important;
+            padding: 12px 20px !important;
+            font-size: 1.1rem !important;
+            color: #495057 !important;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+            transition: box-shadow 0.2s ease-in-out;
+        }
+
+        .pagefind-ui__search-input:focus {
+            outline: none !important;
+            border-color: #adb5bd !important;
+            box-shadow: 0 3px 8px rgba(0,0,0,0.1);
+        }
+
+        /* Style for the search options injected below the search box */
+        .search-options {
+            margin-top: 8px; 
+            font-size: 1.0em; 
+            display: flex !important; 
+            visibility: visible !important;
+            color: inherit;
+            position: relative;
+            z-index: 10;
+            align-items: center; 
+            gap: 5px; 
+            color:black;
+            
+        }
+
+        /* Results Summary Message */
+        .pagefind-ui__message {
+            color: #6c757d !important;
+            font-size: 0.95rem !important;
+            margin: 20px 0 !important;
+            font-weight: normal !important;
+        }
+
+        /* Individual Search Result Cards */
+        .pagefind-ui__result {
+            background: #ffffff;
+            border: 1px solid #dee2e6 !important;
+            border-radius: 8px;
+            margin-bottom: 16px !important;
+            padding: 20px !important;
+            transition: transform 0.1s ease, box-shadow 0.1s ease;
+            list-style-type: none;
+        }
+
+        .pagefind-ui__result:hover {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }
+
+        /* Result Title/Link */
+        .pagefind-ui__result-title {
+            margin-bottom: 5px !important;
+            font-weight: 600 !important;
+        }
+
+        .pagefind-ui__result-link {
+            color: #1a0dab !important; /* Standard search blue or change to #212529 for full grayscale */
+            text-decoration: none !important;
+            font-size: 1.2rem !important;
+            word-break: break-all; /* Ensures long PDF names wrap to a new line [cite: 156] */
+            overflow-wrap: anywhere;
+        }
+
+        .pagefind-ui__result-link:hover {
+            text-decoration: underline !important;
+        }
+
+        /* Each search result excerpt text */
+        .pagefind-ui__result-excerpt {
+            color: black !important;
+            font-size: 1.0rem !important;
+        }
+
+        /* Highlighted Search Terms (Mark) */
+        mark {
+            color: black !important;
+            font-weight: bold !important;
+            background-color: yellow !important; /* Fallback highlight color */
+        }
+
+        /* Clear Button (within the search input box, right-aligned)*/
+        .pagefind-ui__search-clear {
+            scale: 0.9;
+            background-color: #e9ecef !important;
+            color: #495057 !important;
+            border-radius: 5px !important;
+            padding: 4px 12px !important;
+            font-size: 1.0rem !important;
+        }
+
+        /* Hide a large empty div to the left of each search results that appears when using the default Pagefind UI. */
+        .pagefind-ui__result-thumb {
+            display: none !important;
+        }
+
+        /* Index summary at the bottom of the page */
+        #index-summary {
+            max-width: 700px;
+            margin: 30px auto 0 auto;
+            text-align: left;
+            color: #6c757d;
+            font-size: 0.95rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Search of <a id="source-link" target="_blank" rel="noopener noreferrer"></a> PDF documents</h1>
+    
+    <div id="search-container"></div>
+
+    <script>
+        window.addEventListener('DOMContentLoaded', async (event) => {
+            // Wait for the dynamically-loaded pagefind-ui.js (see <head>) before using PagefindUI.
+            try {
+                await window.pagefindUiJsReady;
+            } catch (e) {
+                displayPagefindError(e.message);
+                return;
+            }
+
+            const search_ui = new PagefindUI({ 
+                verbose: false, // Does not do anything. 
+                element: "#search-container",
+                pageSize: 100,
+                showSubResults: true,
+                bundlePath: new URL(index_path + '/', document.baseURI).pathname,
+                autofocus: true, // Set autofocus to true
+                translations: {
+                    placeholder: "Search as you type"
+                },
+                // Overwrite the default search behavior to force exact text matching when the "exact phrase" checkbox is checked.
+                processTerm: function (rawSearchTerm) {
+                    if (!rawSearchTerm) {
+                        return '';
+                    }
+                    // Remove any zero-width spaces that we may have added when toggling the exact-phrase checkbox.
+                    let term = rawSearchTerm.replace(/\u200B/g, '').trim();
+                    // Remove any existing double-quotes to allow for double-quoting if exact phrase is enabled; Pagefind will further clean up the "term" from any punctuation, we don't need to.
+                    term = term.replace(/['"]/g, '').trim();
+
+                    const url = new URL(window.location.href);
+                    url.searchParams.set('query', term);
+                    if (exactPhraseCheckboxState) {
+                        url.searchParams.set('exact', '');
+                    } else {
+                        url.searchParams.delete('exact');
+                    }
+                    history.replaceState({}, '', url.toString());
+
+                    // Instruct Pagefind to do an exact text match search by wrapping the term in double quotes.
+                    return exactPhraseCheckboxState ? `"${term}"` : term;
+                },
+                // Cook each search result URL to point to our custom PDF viewer.
+                processResult: function (result) {
+                    // console.log("Pagefind Result Object:", result);
+                    
+                    // The result.url points to an HTML page with the text-found-in-the-pdf-file, that we fed to the Pagefind indexer. 
+                    // We transform that URL to point to the actual PDF file.
+                    // The text of "x.pdf" is in "x.pdf.html".
+                    const transformedPath = files_path + result.url.replace(/\.html$/, '');
+        
+                    // Grab the current search term from the searchInputElement text field.
+                    const rawSearchTerm = searchInputElement.value.trim();
+                     let term = rawSearchTerm.replace(/\u200B/g, '').trim();
+                    // Remove any existing double-quotes to allow for double-quoting if exact phrase is enabled; Pagefind will further clean up the "term" from any punctuation, we don't need to.
+                    term = term.replace(/['"]/g, '').trim();
+                    
+                    // Construct the result URL to point to the pdf viewer
+                    result.url = 'pdf-viewer.html?' + `file=${encodeURIComponent(transformedPath)}&query=${encodeURIComponent(term)}` + (exactPhraseCheckboxState? '&exact=' : '');
+
+                    // Ensure the first sub-result link points to our custom PDF viewer URL
+                    if (result.sub_results && result.sub_results.length > 0) {
+                        result.sub_results[0].url = result.url;
+                    }
+                    return result;
+                }
+            });
+            
+            // Add a global unhandledrejection listener to catch errors (including at page load) from Pagefind's internal promises
+            window.addEventListener('unhandledrejection', (event) => {
+                if (event.reason && event.reason.message) {
+                    displayPagefindError(event.reason.message);
+                    event.preventDefault(); // Prevent the default browser error logging
+                }
+            });
+
+            // Function to display the error message on the screen
+            function displayPagefindError(message) {
+                const errorDiv = document.createElement('div');
+                errorDiv.style.cssText = `
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    background-color: gray;
+                    color: white;
+                    padding: 20px;
+                    border-radius: 8px;
+                    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
+                    font-size: 1.2em;
+                    text-align: center;
+                    z-index: 1000;
+                `;
+                errorDiv.innerHTML = `<strong>Error loading the search functionality:</strong><br>${message}<br><br>Please ensure the search index files are correctly generated and accessible.`;
+                document.body.appendChild(errorDiv);
+            }
+
+            // Inject a checkbox for "Exact phrase" just below the search input field
+            const searchForm = document.querySelector(".pagefind-ui__form");
+            if (searchForm) {
+                const checkboxDiv = document.createElement("div");
+                checkboxDiv.className = "search-options";
+                checkboxDescription = "When checked, show only results that contain the exact search text (and its relevant 'stems', like plurals)";
+                checkboxDiv.innerHTML = `
+                    <input type="checkbox" id="exact-phrase-checkbox" name="exact-phrase-checkbox" title="${checkboxDescription}">
+                    <label for="exact-phrase-checkbox" style="cursor: pointer;" title="${checkboxDescription}">Exact phrase</label>
+                `;
+                
+                // Insert the checkbox div before the results drawer to keep it above search results
+                const drawer = searchForm.querySelector(".pagefind-ui__drawer");
+                if (drawer) {
+                    searchForm.insertBefore(checkboxDiv, drawer);
+                }
+
+                // Re-trigger search when the checkbox is toggled
+                document.getElementById("exact-phrase-checkbox").addEventListener("change", (e) => {
+                    exactPhraseCheckboxState = e.target.checked;
+                    const searchInput = document.querySelector(".pagefind-ui__search-input");
+                    if (searchInput && search_ui) {
+                        // Pagefind UI won't re-trigger a search if the search term string has not changed from the last search.
+                        // We toggle a zero-width space (\u200B) to force the UI to see a change and re-run the search.
+                        const val = searchInput.value;
+                        search_ui.triggerSearch(val.includes("\u200B") ? val.replace(/\u200B/g, "") : val + "\u200B");
+                    }
+                });
+
+                // Focus on the search input when the clear button is clicked, so the text cursor will appear in it.
+                searchForm.addEventListener("click", (e) => {
+                    if (e.target.classList.contains("pagefind-ui__search-clear")) {
+                        const searchInput = searchForm.querySelector(".pagefind-ui__search-input");
+                        if (searchInput) {
+                            searchInput.focus();
+                        }
+                    }
+                });
+            }
+
+            const searchInputElement = document.querySelector(".pagefind-ui__search-input");
+
+            // Track the state of the exact phrase checkbox. "true" means "the checkbox is currently checked".
+            let exactPhraseCheckboxState = false;
+            // Doing this once, at page load:
+            const params = new URLSearchParams(window.location.search);
+            if (params.has('exact') || !params.has('query')) {
+                const exactPhraseCheckbox = document.getElementById("exact-phrase-checkbox");
+                if (exactPhraseCheckbox) {
+                    exactPhraseCheckbox.checked = true;
+                    exactPhraseCheckboxState = true;
+                }
+            }
+            if (params.has('query')) {
+                search_ui.triggerSearch(params.get('query'));
+            }
+        });
+    </script>
+
+    <div id="index-summary">
+        Files: <span id="file-count"></span>, with a total size of <span id="files-size"></span> MB<br>
+        Index size: <span id="index-size"></span> MB<br>
+        Last change: <span id="last-change-date"></span><br>
+        <span id="other-indices" hidden>Other indices available: </span>
+        <div><a href="index.html">All indices</a><span id="how" hidden> | <a id="how-link">How it works</a></span></div>
+    </div>
+
+    <script>
+        // Show the values of the constants defined in the <head> script.
+        const sourceLink = document.getElementById('source-link');
+        if (source_url) sourceLink.href = source_url;
+        document.getElementById('how-link').href = how_page;
+        document.getElementById('how').hidden = !how_page;
+        sourceLink.textContent = source_label;
+        document.getElementById('file-count').textContent = file_count.toLocaleString('en-US');
+        document.getElementById('files-size').textContent = files_size_mb.toLocaleString('en-US');
+        document.getElementById('index-size').textContent = index_size_mb.toLocaleString('en-US');
+        document.getElementById('last-change-date').textContent = last_change_date;
+        const otherIndices = document.getElementById('other-indices');
+        other_indices.forEach((other, i) => {
+            const link = document.createElement('a');
+            link.href = other.url;
+            link.textContent = other.text;
+            otherIndices.append(i ? ', ' : '', link);
+        });
+        otherIndices.hidden = other_indices.length === 0;
+    </script>
+</body>
+</html>

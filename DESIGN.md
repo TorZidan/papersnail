@@ -1,0 +1,314 @@
+# Papersnail: design
+
+The examples use two sets of documents from bitsavers.org, `apple` (801 files, 4 GB) and `dec` (19,099 files, 260 GB).
+
+## 1. Overview
+
+A Python command-line program processes one index at a time, running five steps in order:
+
+```
+ remote source
+      │ acquire
+      ▼
+   input/ ──ocr──▶ ocr/ ──extract──▶ text/ ──index──▶ index/ + output/ ──publish──▶ R2
+                    └────────────── linked as output/pdf/apple ─┘
+```
+
+Each index is described by one YAML file. Each step compares its inputs and settings with what it
+recorded after its last successful run, and does nothing if they match.
+
+Goals:
+
+- An unmodified source causes no extraction, no indexing and no upload.
+- An interrupted or failed run is fixed by running the same command again.
+- A broken run never damages the published site.
+- Another index needs only a new YAML file.
+
+Not implemented: OCR, files other than PDF, a page to browse the files, incremental indexing (section 5.4), and running several
+indexes at once.
+
+## 2. Pitfalls that shaped the design
+
+| Pitfall | Solution |
+|---|---|
+| `rclone sync` skips symbolic links by default, and `output/` links to the PDFs and the index. | Publish with `--copy-links`. |
+| `--include="*.pdf"` is case-sensitive in rsync, and misses `.PDF`. | Use `*.[pP][dD][fF]`. |
+| Pagefind never deletes old files from its output folder. | Build into an empty folder, then swap it in. |
+| With `--max-delete`, rsync deletes up to the limit and then stops, again on every run. | Count the deletions in a dry run first. |
+| Pages with paths from the site root break when the site is in a folder. | Use relative paths. |
+
+Pagefind produces identical files for identical input, so after a rebuild only the files that really changed are uploaded.
+
+## 3. Folder layout
+
+### Data, one folder per index
+
+```
+~/indices/bitsavers-pdf-apple
+├── input/               source files, exactly as acquired
+├── ocr -> input         a link while OCR is a no-op, later a real folder
+├── text/                one HTML file per source file, same subfolders
+├── index/               Pagefind bundle
+├── output/              what is published
+│   ├── index-apple.html search page
+│   ├── pdf-viewer.html
+│   ├── index/apple -> ../../index
+│   └── pdf/apple -> ../../ocr
+├── logs/                one log per run
+└── .state/              what each step last did, and the lock file
+```
+
+Several indexes can be published to the same bucket. Each one owns `index-<short name>.html`, `index/<short name>/` and its
+PDF folder, such as `pdf/apple/`. The home page, the PDF viewer and the optional `how.html` are shared:
+
+```
+bucket/
+├── index.html         pdf-viewer.html      how.html
+├── index-apple.html   index-dec.html
+├── index/apple/       index/dec/
+└── pdf/apple/         pdf/dec/
+```
+
+### Code, this repository
+
+```
+papersnail/
+├── pipeline.py                      command-line entry point
+├── indexer/
+│   ├── config.py                    load and validate YAML
+│   ├── state.py                     file listings, change detection, state files
+│   ├── runner.py                    command line, step order, locking, logging
+│   ├── home.py                      the pages shared by all indexes
+│   ├── pdf_to_html.py               converts one PDF, in a separate process
+│   ├── progress.py                  the progress bar
+│   └── steps/                       acquire, ocr, extract, index, publish
+├── site/                            templates: home.html, index.html, pdf-viewer.html
+├── examples/                        settings to start with
+├── configs/                         your own settings, ignored by git
+└── tests/
+```
+
+It needs PyMuPDF and PyYAML. The tests use Python's own `unittest`.
+
+## 4. Configuration
+
+Each index has its own file in `configs/`. Settings shared by all of them are in `configs/defaults.yaml`, so an index
+file holds only what is special about it:
+
+```yaml
+name: bitsavers-pdf-apple
+steps:
+  acquire:
+    source: rsync://bitsavers.org/bitsavers/pdf/apple/
+  index:
+    short_name: apple
+    files_path: pdf/apple
+    site:
+      source_label: Bitsavers.org/pdf/apple
+      source_url: https://bitsavers.org/pdf/apple/
+```
+
+- The index file overrides the defaults setting by setting. Lists are replaced as a whole.
+- If a step has another `type` than in the defaults, none of the default settings of that step are used.
+- `{name}` in `root` stands for the name of the index.
+- **Conflicts:** an index is refused if another file in the same folder has the same name, or the same or an overlapping
+  `root` or published folder (`index/<short_name>` and `files_path`, at the destination). Publishing deletes
+  whatever else is in those folders, so a copied file with an unchanged `files_path` would otherwise replace
+  another index's files.
+
+The combined settings, as printed by `pipeline.py show`:
+
+```yaml
+name: bitsavers-pdf-apple
+root: /home/me/indices/bitsavers-pdf-apple
+
+home:                         # the home page
+  title: Search of Bitsavers PDF Documents
+  source_label: Bitsavers.org
+  source_url: https://bitsavers.org/pdf/
+  how_page: ''                # your own page about the site, published as how.html
+
+steps:
+  acquire:
+    type: rsync
+    source: rsync://bitsavers.org/bitsavers/pdf/apple/
+    include: ["*.[pP][dD][fF]"]
+    max_delete: 50            # stop if the source suddenly loses more files than this
+
+  ocr:
+    type: none                # makes ocr/ a link to input/
+
+  extract:
+    type: pdf_to_html
+    workers: 8
+    timeout_seconds: 300      # per file
+    max_failed_percent: 2     # above this, stop before indexing
+
+  index:
+    type: pagefind
+    binary: /usr/local/bin/pagefind
+    language: en
+    short_name: apple         # gives index-apple.html and index/apple/
+    files_path: pdf/apple     # where the files are published
+    site:
+      title: Search of Bitsavers PDF Documents
+      source_label: Bitsavers.org/pdf/apple
+      source_url: https://bitsavers.org/pdf/apple/
+      links: []               # other indexes to link to
+
+  publish:
+    type: rclone
+    destination: cloudflare:my-bucket    # shared by all indexes
+    transfers: 20
+    max_delete: 2000
+```
+
+- `type` selects the implementation. Version 1 has only the types above, plus `command` for `acquire`, which runs
+  any shell command that fills `input/` (curl, wget, rclone, ftp). More types are added when an index needs them.
+- Unknown keys and missing values are errors, reported before any step runs.
+- Credentials stay in rclone's own configuration, never in these files.
+
+## 5. Steps
+
+### 5.1 How a step knows whether it has work
+
+After a step succeeds, it writes `.state/<step>.json`, containing:
+
+- **Inputs:** path, size and modification time of every input file.
+- **Settings:** a hash of the step's configuration and of the tools it uses (the Pagefind binary, the page
+  templates, the extractor's version number).
+
+On the next run the step takes a new listing and compares. If everything matches and its output exists, it
+is skipped. Otherwise it does the work and replaces the state file at the end, atomically. A crash leaves the
+old state, so the next run repeats the step.
+
+Size and modification time are enough because rsync preserves both. Hashing 4 to 260 GB on each run is avoided.
+
+| Step | Inputs compared | Granularity |
+|---|---|---|
+| acquire | none: it always asks the server, and rsync transfers only differences | per file |
+| ocr | `input/` | nothing to do for `none` |
+| extract | `ocr/` | per file |
+| index | `text/`, `ocr/` and the page templates | whole index |
+| publish | `output/`, following links | per file, by rclone |
+
+On an unmodified source, a run is therefore one rsync listing plus a few local folder scans.
+
+### 5.2 Acquire
+
+```
+rsync -am --delete --max-delete=50 --include='*/' --include='*.[pP][dD][fF]' --exclude='*' SOURCE input/
+```
+
+- Any rsync error stops the pipeline, so a network failure cannot pass as "files were deleted".
+- `max_delete` protects against the source being emptied or moved. Deletions are counted in a dry run first, because
+  rsync by itself would delete up to the limit and then stop, again on every run. To accept a genuine large
+  removal, raise the limit.
+- The run logs how many files were added, changed and deleted.
+
+### 5.3 OCR and text extraction
+
+**OCR** with `type: none` only ensures that `ocr -> input` exists. A later implementation makes `ocr/` a real
+folder: scanned PDFs get an OCR-ed copy, and the rest are hard links to `input/`, which use no extra space. Later
+steps read only `ocr/`, so they will not change.
+
+**Extraction** reuses the page-to-HTML code of `pdf_to_html.py`, called per file:
+
+- New or changed files are converted, and the text of deleted files is removed.
+- Files are converted in parallel, in separate processes, so a PDF that crashes or hangs MuPDF affects only itself.
+- Each result is written to a temporary file and renamed, so no half-written file gets indexed.
+- Progress is saved during the step, so an interrupted first run resumes.
+- A failed file is logged and recorded, and the others continue. It is retried when it changes or with
+  `--retry-failed`. Too many failures (`max_failed_percent`) stop the run.
+- Files with almost no text are counted and listed as candidates for OCR.
+
+The text of `x.pdf` is in `x.pdf.html`, not `x.html`. The search page then gets the real name by removing `.html`.
+  This handles `.PDF` and other file types, and `x.pdf` and `x.txt` cannot collide.
+
+### 5.4 Index
+
+1. Run Pagefind on `text/`, into a new empty folder `index.new/`.
+2. Check the result: `pagefind-entry.json` exists and its page count is above zero.
+3. Swap `index.new/` with `index/` by renaming, and delete the old one.
+4. Assemble `output/`: create the two links, and generate the pages from `site/`.
+
+Always rebuilding is simple. It takes about 11 seconds for `apple`, and 2 minutes for `dec`.
+
+### 5.5 Web pages
+
+`site/` holds the templates. The pipeline fills in JavaScript constants, and the pages show them. All paths are relative, so the
+site works in any folder.
+
+- **index.html:** the search page, published as `index-<short name>.html`. Its date is that of the last *content change*. A "last
+  checked" date would alter the page, and so cause an upload, on every run.
+- **home.html:** the home page, published as `index.html`. It lists the published indexes that are in the same `configs` folder
+  and go to the same destination.
+- **pdf-viewer.html:** the PDF viewer. It links each document to the place it came from, using the `source_url` of its index.
+- **how.html:** optional, and published as is. It is your own page, set with `how_page`.
+
+All but the search page are shared by the indexes, and refreshed whenever one of them is published.
+
+### 5.6 Publish
+
+A single `rclone sync` may upload the new index entry file before the fragments it refers to, which breaks searches
+during the upload. The order is therefore:
+
+1. **Copy** the PDFs, compared by size and modification time.
+2. **Copy** the index files except `pagefind-entry.json`, compared by checksum.
+3. **Copy** `pagefind-entry.json`, the search page and the shared pages. The new version is now live.
+4. **Sync** to remove files that no longer exist. If more than `max_delete` would go, the step stops before uploading.
+
+All of them use `--copy-links`. Index files are compared by checksum because each rebuild gives every file a new
+modification time, even when the contents are the same.
+
+**Safety:** only the index's own two folders are synced, so nothing else in the bucket is ever deleted. Other files in
+`output/` are ignored. After changing `short_name`, `files_path` or `destination`, the files at the old place stay there,
+and have to be deleted by hand.
+
+**Serving:** R2 does not serve `index.html` for a folder address. Share the full address, `.../index.html`, or
+use your own domain and add a redirect rule for `/` in Cloudflare.
+
+## 6. Command line
+
+```
+pipeline.py run CONFIG                    run all steps
+pipeline.py run CONFIG --only extract     run one step
+pipeline.py run CONFIG --from index       run this step and those after it
+pipeline.py run CONFIG --until index      stop before publishing
+pipeline.py run CONFIG --force index      ignore the saved state of this step
+pipeline.py run CONFIG --retry-failed     retry files whose extraction failed
+pipeline.py run CONFIG --dry-run          show what would be done
+pipeline.py run-all FOLDER                run every index in the folder, one after another
+pipeline.py home FOLDER                   upload the pages shared by all indexes, such as after editing them
+pipeline.py show CONFIG                   print the settings, combined with the defaults
+pipeline.py status CONFIG                 last run, pending work, failed files, files without text
+```
+
+`run-all` accepts `--until`, `--retry-failed`, `--dry-run` and `--quiet`. If an index fails, the others still run, and a
+summary is printed at the end.
+
+Cron example, daily at 03:15, for all indexes:
+
+```
+15 3 * * * /path/to/python /path/to/papersnail/pipeline.py run-all /path/to/papersnail/configs --quiet
+```
+
+## 7. Failures, locking and logs
+
+- A failed step stops the run. Later steps are not started, and the published site stays as it was.
+- A lock per index prevents overlapping runs. A second run says so and exits.
+- Exit codes: `0` success or nothing to do, `1` a step failed, `2` configuration error, `3` already running,
+  `4` finished, but some files failed extraction in this run, `130` interrupted. `run-all` returns `1` if any index
+  had a problem other than `4`.
+- On a terminal, downloading, text extraction and publishing show a progress bar. Cron and log files never get it.
+- Each run writes a log, and the last 30 are kept. With `--quiet`, only problems are printed, so cron sends mail
+  only when something is wrong.
+
+## 8. Testing
+
+Tests use a small folder of generated PDFs and local folders in place of the source server and the bucket. They cover:
+
+- A second run on unmodified files does nothing.
+- Adding, changing and deleting a file each update the text, index and published folder.
+- Interrupting each step and running again gives the same result as an uninterrupted run.
+- A corrupt PDF, a PDF without text, and names containing `#`, `+`, `[`, spaces and `.PDF`.
