@@ -132,6 +132,7 @@ home:                         # the home page
   source_url: https://bitsavers.org/pdf/
   how_page: ''                # your own page about the site, published as how.html
   robots_txt: ''              # rules for web crawlers, published as robots.txt
+  site_url: ''                # the address of the site; with it, sitemap.xml is published too
 
 steps:
   acquire:
@@ -255,6 +256,8 @@ site works in any folder.
 - **pdf-viewer.html:** the PDF viewer. It links each document to the place it came from, using the `source_url` of its index.
 - **how.html:** optional, and published as is. It is your own page, set with `how_page`.
 - **robots.txt:** optional, and published as is. It tells web crawlers what to leave alone, set with `robots_txt`.
+- **sitemap.xml:** made if `site_url` is set. It lists the home page, the search pages and how.html, with the dates of their
+  last change, for search engines. To point them to it, add `Sitemap: <site_url>sitemap.xml` to robots.txt.
 - **Icons:** `favicon.svg`, and `favicon.ico` and `apple-touch-icon.png` made from it, for older browsers and phones.
 
 All but the search page are shared by the indexes, and refreshed whenever one of them is published.

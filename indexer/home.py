@@ -3,6 +3,9 @@
 They belong to the destination and not to one index. They are made from all configuration files in the
 folder, and refreshed whenever an index is published.
 """
+import html
+import time
+import urllib.parse
 from pathlib import Path
 
 from .config import index_files, load_config
@@ -53,6 +56,25 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
         (target / "how.html").write_bytes(Path(home["how_page"]).read_bytes())
     if home["robots_txt"]:
         (target / "robots.txt").write_bytes(Path(home["robots_txt"]).read_bytes())
+    if home["site_url"]:
+        (target / "sitemap.xml").write_bytes(sitemap(home, indices))
+
+
+def sitemap(home, indices) -> bytes:
+    """The list of pages for search engines: the home page, the search pages and how.html.
+
+    The PDF viewer is left out, as it shows nothing without a document.
+    """
+    pages = [("", max(index["last_change_date"] for index in indices))]
+    pages += [(index["page"], index["last_change_date"]) for index in indices]
+    if home["how_page"]:
+        pages.append(("how.html", time.strftime("%Y-%m-%d", time.localtime(Path(home["how_page"]).stat().st_mtime))))
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for page, date in pages:
+        url = html.escape(home["site_url"] + urllib.parse.quote(page))
+        lines.append(f"  <url><loc>{url}</loc><lastmod>{date}</lastmod></url>")
+    lines.append("</urlset>")
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def viewer_page(indices) -> bytes:

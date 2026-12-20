@@ -5,8 +5,10 @@ import io
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 from unittest import mock
 
 import yaml
@@ -262,6 +264,20 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertEqual(self.command("run-all", self.configs)[0], 0)
         self.assertEqual((self.dir / "site/how.html").read_text(), "my text")
         self.assertEqual((self.dir / "site/robots.txt").read_text(), "User-agent: *")
+        self.assertFalse((self.dir / "site/sitemap.xml").exists())  # no site_url
+
+        self.defaults["home"]["site_url"] = "https://example.org/docs"  # "/" is added
+        self.write("defaults", self.defaults)
+        self.assertEqual(self.command("home", self.configs)[0], 0)
+        root = ElementTree.parse(self.dir / "site/sitemap.xml").getroot()
+        found = [(url[0].text, url[1].text) for url in root]
+        today = time.strftime("%Y-%m-%d")
+        self.assertEqual(found, [(f"https://example.org/docs/{page}", today)
+                                 for page in ("", "index-one.html", "index-two.html", "how.html")])
+        for wrong in ("example.org", "ftp://example.org", "https://"):
+            self.defaults["home"]["site_url"] = wrong
+            self.write("defaults", self.defaults)
+            self.assertEqual(self.command("home", self.configs)[0], 1, wrong)
         for icon in home.ICONS:
             self.assertEqual((self.dir / "site" / icon).read_bytes(), (home.SITE / icon).read_bytes())
         self.assertIn('const page_title = "All \\u003cof> it";', (self.dir / "site/index.html").read_text())
@@ -269,6 +285,20 @@ class ManyIndexesTest(unittest.TestCase):
         viewer = (self.dir / "site/pdf-viewer.html").read_text()
         for name in ("one", "two"):
             self.assertIn(f'{{"files_path": "pdf/{name}", "index_path": "index/{name}", "source_url": "https://example.org"}}', viewer)
+
+    def test_changed_shared_pages_are_published(self):
+        self.assertEqual(self.command("run-all", self.configs)[0], 0)
+        self.defaults["home"] = {"robots_txt": "robots.txt"}
+        self.write("defaults", self.defaults)
+        (self.configs / "robots.txt").write_text("User-agent: *")
+        page = self.dir / "site/index-one.html"
+        before = page.stat().st_mtime_ns
+        code, _, err = self.command("run-all", self.configs)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Uploaded the pages shared by all indexes", err)
+        self.assertEqual((self.dir / "site/robots.txt").read_text(), "User-agent: *")
+        self.assertEqual(page.stat().st_mtime_ns, before)  # nothing else was uploaded
+        self.assertNotIn("[publish] done", self.command("run-all", self.configs)[2])
 
     def test_home_page_failure_is_retried(self):
         with mock.patch("indexer.home.write_pages", side_effect=OSError("simulated")):

@@ -5,7 +5,7 @@ from pathlib import Path
 from .. import home
 from ..errors import StepError
 from ..progress import duration, size
-from ..state import digest, scan
+from ..state import digest, file_digest, scan
 from .base import Step
 
 ENTRY = "pagefind-entry.json"
@@ -41,11 +41,22 @@ class Publish(Step):
         state = self.load_state()
         if not state:
             return f"first upload to {self.settings['destination']}"
-        return None if state["signature"] == self._signature(self._local()) else "output/ has changed"
+        if state["signature"] != self._signature(self._local()):
+            return "output/ has changed"
+        if state.get("home") != self._home_signature():
+            return "the shared pages have changed"
+        return None
 
     def run(self):
         local = self._local()
         signature = self._signature(local)
+        state = self.load_state()
+        if not self.forced and state.get("signature") == signature and state.get("destination") == self.settings["destination"]:
+            # Only the pages shared by all indexes have changed, such as robots.txt.
+            self.update_home()
+            self.save_state(**{**state, "home": self._home_signature()})
+            self.log.info("Uploaded the pages shared by all indexes")
+            return
         for name in (self.cfg.page, f"{self.cfg.index_path}/{ENTRY}"):
             if name not in local:
                 raise StepError(f"output/{name} is missing, so there is nothing to publish")
@@ -66,13 +77,20 @@ class Publish(Step):
                        "--checksum", "--include", f"/{self.cfg.index_path}/{ENTRY}",
                        "--include", f"/{self.cfg.page}")
         self.update_home()
+        home_signature = self._home_signature()
         # Now delete what is gone.
         if self.settings["delete_old_files"]:
             self._transfer("4/4 clean up", n_files, "sync", *files, "--fast-list", *limit)
         self._transfer("4/4 clean up", n_index, "sync", *index, "--fast-list", "--checksum")
-        self.save_state(signature=signature, destination=self.settings["destination"])
+        self.save_state(signature=signature, destination=self.settings["destination"], home=home_signature)
         self.log.info("Published %d files to %s, search page: %s", len(local), self.settings["destination"],
                       self.cfg.page)
+
+    def _home_signature(self):
+        """The content of the shared pages, as they would be uploaded now."""
+        with tempfile.TemporaryDirectory() as folder:
+            home.write_pages(self.cfg.folder, self.settings["destination"], Path(folder), self.cfg.name)
+            return digest({p.name: file_digest(p) for p in Path(folder).iterdir()})
 
     def update_home(self):
         """Uploads the pages shared by all indexes, if they have changed."""

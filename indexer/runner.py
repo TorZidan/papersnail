@@ -106,6 +106,15 @@ def _ask_for_folder(action):
 def _home(args) -> int:
     """Writes the home pages to a folder, or uploads them without publishing an index."""
     try:
+        usable = 0
+        for path in index_files(args.folder):
+            try:
+                load_config(path)
+                usable += 1
+            except ConfigError as e:
+                print(f"{path.name}: configuration error, so it is left out: {e}", file=sys.stderr)
+        if not usable:
+            raise ConfigError(f"There is no usable configuration file in {args.folder}")
         names = home.destinations(args.folder)
         if args.preview:
             if len(names) != 1:

@@ -10,6 +10,7 @@ home:
   source_url: https://bitsavers.org/pdf/
   # how_page: how.html       # your own page about the site, in this folder
   # robots_txt: robots.txt   # rules for web crawlers, in this folder
+  # site_url: https://example.org/   # the address of the site; with it, sitemap.xml is published too
 
 steps:
   acquire:

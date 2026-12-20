@@ -14,7 +14,7 @@ from . import home
 from .errors import StepError
 
 CONFIG_SECONDS = 3  # How long the settings are remembered. One search can take more than 100 requests.
-SHARED_PAGES = ("index.html", "pdf-viewer.html", "how.html", "robots.txt") + home.ICONS
+SHARED_PAGES = ("index.html", "pdf-viewer.html", "how.html", "robots.txt", "sitemap.xml") + home.ICONS
 
 
 def make_server(folder, bind: str, port: int) -> http.server.ThreadingHTTPServer:

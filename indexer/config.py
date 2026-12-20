@@ -90,6 +90,7 @@ HOME_SCHEMA = {
     "source_url": (str, ""),
     "how_page": (str, ""),
     "robots_txt": (str, ""),
+    "site_url": (str, ""),
 }
 
 
@@ -157,6 +158,10 @@ def load_config(path) -> Config:
     steps["publish"]["destination"] = _check_destination(steps["publish"]["destination"])
     steps["index"]["binary"] = _find_program(steps["index"]["binary"])
     home = _check(top["home"], HOME_SCHEMA, "home")
+    if home["site_url"]:
+        if not re.fullmatch(r"https?://[^/\s]+(/\S*)?", home["site_url"]):
+            raise ConfigError(f"home: 'site_url' must be an address such as https://example.org/: {home['site_url']!r}")
+        home["site_url"] = home["site_url"].rstrip("/") + "/"
     for key in ("how_page", "robots_txt"):  # Files beside the settings
         if home[key]:
             file = path.parent.resolve() / home[key]
