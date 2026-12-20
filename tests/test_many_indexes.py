@@ -11,7 +11,7 @@ from unittest import mock
 
 import yaml
 
-from indexer import runner, serve
+from indexer import home, runner, serve
 from indexer.config import check_conflicts, load_config
 from indexer.errors import ConfigError
 from tests.test_pipeline import PAGEFIND, make_pdf
@@ -129,7 +129,7 @@ class ManyIndexesTest(unittest.TestCase):
                     for p in (self.dir / "site").rglob("*") if p.is_file()}
 
         (self.dir / "site/pdf/unrelated").mkdir(parents=True)
-        (self.dir / "site/favicon.ico").write_text("icon")
+        (self.dir / "site/robots.txt").write_text("someone else's")
         (self.dir / "site/pdf/unrelated/x.pdf").write_text("x")
         self.assertEqual(self.command("run", self.configs / "one.yaml")[0], 0)
         only_one = files()
@@ -243,6 +243,8 @@ class ManyIndexesTest(unittest.TestCase):
             self.assertEqual(get(f"/{name}?query=x"), (200, (self.dir / "indices/two/output" / name).read_bytes()), name)
         self.assertEqual(get("/pdf/two/%74wo.pdf")[0], 200)
         self.assertIn(b'"files_path": "pdf/two"', get("/pdf-viewer.html")[1])
+        self.assertEqual(get("/robots.txt")[0], 404)  # not set
+        self.assertEqual(get("/favicon.ico"), (200, (home.SITE / "favicon.ico").read_bytes()))
         with contextlib.redirect_stderr(io.StringIO()):
             for path in ("/pdf/two/", "/pdf/two", "/pdf/two/none.pdf", "/pdf/two/../../../one.yaml", "/pdf/two/%2e%2e/%2e%2e/x",
                          "//etc/passwd", "/one.yaml", "/%00", "/how.html"):
@@ -252,12 +254,16 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertIn("Cannot start the web server", busy[2])
 
     def test_shared_pages(self):
-        self.defaults["home"] = {"title": "All <of> it", "how_page": "about.html"}
+        self.defaults["home"] = {"title": "All <of> it", "how_page": "about.html", "robots_txt": "robots.txt"}
+        (self.configs / "robots.txt").write_text("User-agent: *")
         self.write("defaults", self.defaults)
         self.assertEqual(self.command("run", self.configs / "one.yaml")[0], runner.BAD_CONFIG)  # No about.html
         (self.configs / "about.html").write_text("my text")
         self.assertEqual(self.command("run-all", self.configs)[0], 0)
         self.assertEqual((self.dir / "site/how.html").read_text(), "my text")
+        self.assertEqual((self.dir / "site/robots.txt").read_text(), "User-agent: *")
+        for icon in home.ICONS:
+            self.assertEqual((self.dir / "site" / icon).read_bytes(), (home.SITE / icon).read_bytes())
         self.assertIn('const page_title = "All \\u003cof> it";', (self.dir / "site/index.html").read_text())
         self.assertIn('const how_page = "how.html";', (self.dir / "site/index-one.html").read_text())
         viewer = (self.dir / "site/pdf-viewer.html").read_text()

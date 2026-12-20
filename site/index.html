@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Search</title> <!-- Replaced by page_title below. -->
+    <link rel="icon" href="favicon.ico" sizes="32x32">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <script>
         // This page is a template: the pipeline replaces each placeholder between double "at" signs
         // with a complete JavaScript value (texts already include their quotes).
@@ -17,6 +20,7 @@
         const files_size_mb = @@FILES_SIZE_MB@@;
         const index_size_mb = @@INDEX_SIZE_MB@@;
         const last_change_date = @@LAST_CHANGE_DATE@@;
+        const home_source_label = @@HOME_SOURCE_LABEL@@; // The source of all indexes, such as "Bitsavers.org", or empty.
         const search_elsewhere = @@SEARCH_ELSEWHERE@@; // {text, url} of another search, or null. "{query}" in the url stands for the search text.
 
         document.title = page_title;
@@ -151,6 +155,17 @@
             text-decoration: underline !important;
         }
 
+        /* The folder of the file, above its name. See showFolders(). */
+        .pagefind-ui__result-title[data-folder]::before {
+            content: attr(data-folder);
+            display: block;
+            color: #6c757d;
+            font-size: 0.85rem;
+            font-weight: normal;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+        }
+
         /* Each search result excerpt text */
         .pagefind-ui__result-excerpt {
             color: black !important;
@@ -271,6 +286,21 @@
                 }
             });
             
+            // Show the folder of each file above its name, because names such as "197207.pdf" say little.
+            // Pagefind's UI has no place for it, so this is done each time the UI has changed the results.
+            function showFolders() {
+                document.querySelectorAll('.pagefind-ui__result-title').forEach(title => {
+                    const link = title.querySelector('a');
+                    const file = link && new URL(link.href).searchParams.get('file');
+                    if (!file) return;
+                    // "pdf/dec/pdp11/x.pdf" -> "pdp11"
+                    const folder = decodeURIComponent(file).slice(files_path.length + 1).split('/').slice(0, -1).join(' / ');
+                    if (folder) title.dataset.folder = folder; else delete title.dataset.folder;
+                });
+            }
+            new MutationObserver(showFolders).observe(document.getElementById('search-container'),
+                { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+
             // Add a global unhandledrejection listener to catch errors (including at page load) from Pagefind's internal promises
             window.addEventListener('unhandledrejection', (event) => {
                 if (event.reason && event.reason.message) {
@@ -363,8 +393,8 @@
     <div id="index-summary">
         Files: <span id="file-count"></span>, with a total size of <span id="files-size"></span> MB<br>
         Index size: <span id="index-size"></span> MB<br>
-        Last change: <span id="last-change-date"></span><br>
-        <div id="search-elsewhere" hidden>Alternatively, search <a id="search-elsewhere-link" target="_blank" rel="noopener noreferrer"></a></div>
+        Last updated: <span id="last-change-date"></span><br>
+        <div id="alternatives" hidden>Alternatively, <span id="browse-source" hidden>browse <a id="browse-source-link" target="_blank" rel="noopener noreferrer"></a></span><span id="alternatives-or" hidden>, or </span><span id="search-elsewhere" hidden>search <a id="search-elsewhere-link" target="_blank" rel="noopener noreferrer"></a></span></div>
         <div><a href="index.html">All indices</a><span id="how" hidden> | <a id="how-link">How it works</a></span></div>
     </div>
 
@@ -388,6 +418,15 @@
             if (term && exactPhraseCheckbox && exactPhraseCheckbox.checked) term = `"${term}"`;
             document.getElementById('search-elsewhere-link').href = search_elsewhere.url.replace('{query}', () => encodeURIComponent(term));
         }
+        // "Alternatively, browse these files at Bitsavers.org, or search all of Bitsavers at archive.org"
+        if (source_url) {
+            const browseLink = document.getElementById('browse-source-link');
+            browseLink.href = source_url;
+            browseLink.textContent = 'these files' + (home_source_label ? ' at ' + home_source_label : '');
+            document.getElementById('browse-source').hidden = false;
+        }
+        document.getElementById('alternatives-or').hidden = !(source_url && search_elsewhere);
+        document.getElementById('alternatives').hidden = !(source_url || search_elsewhere);
         if (search_elsewhere) {
             document.getElementById('search-elsewhere-link').textContent = search_elsewhere.text;
             document.getElementById('search-elsewhere').hidden = false;

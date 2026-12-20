@@ -27,6 +27,7 @@ SCHEMA = {
         "rsync_list": {
             "source": (str, REQUIRED),
             "include": (list, REQUIRED),
+            "exclude": (list, []),
             "max_delete": (int, 50),
         },
     },
@@ -88,6 +89,7 @@ HOME_SCHEMA = {
     "source_label": (str, ""),
     "source_url": (str, ""),
     "how_page": (str, ""),
+    "robots_txt": (str, ""),
 }
 
 
@@ -155,11 +157,12 @@ def load_config(path) -> Config:
     steps["publish"]["destination"] = _check_destination(steps["publish"]["destination"])
     steps["index"]["binary"] = _find_program(steps["index"]["binary"])
     home = _check(top["home"], HOME_SCHEMA, "home")
-    if home["how_page"]:
-        how_page = path.parent.resolve() / home["how_page"]
-        if not how_page.is_file():
-            raise ConfigError(f"home: 'how_page' does not exist: {how_page}")
-        home["how_page"] = str(how_page)
+    for key in ("how_page", "robots_txt"):  # Files beside the settings
+        if home[key]:
+            file = path.parent.resolve() / home[key]
+            if not file.is_file():
+                raise ConfigError(f"home: '{key}' does not exist: {file}")
+            home[key] = str(file)
     return Config(top["name"], root, steps, home, path.parent)
 
 
@@ -251,6 +254,8 @@ def _check_step(step, data) -> dict:
     if step == "acquire" and "include" in result:
         if not result["include"] or not all(isinstance(p, str) for p in result["include"]):
             raise ConfigError("steps.acquire: 'include' must be a list of file name patterns")
+        if not all(isinstance(p, str) for p in result.get("exclude", [])):
+            raise ConfigError("steps.acquire: 'exclude' must be a list of patterns")
     if step == "index":
         site = _check(result["site"], SITE_SCHEMA, "steps.index.site")
         if site["search_elsewhere"]:

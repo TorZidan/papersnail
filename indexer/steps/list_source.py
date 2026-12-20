@@ -28,7 +28,9 @@ class ListSource(Acquire):
 
     def _list(self) -> dict:
         """Returns {relative path: [size, date and time]}."""
-        command = ["rsync", "--list-only", "-r", "-8", "--no-human-readable", "--timeout=600", "--include=*/"]
+        command = ["rsync", "--list-only", "-r", "-8", "--no-human-readable", "--timeout=600"]
+        command += [f"--exclude={pattern}" for pattern in self.settings["exclude"]]  # The first match decides.
+        command += ["--include=*/"]
         command += [f"--include={pattern}" for pattern in self.settings["include"]]
         command += ["--exclude=*", self.settings["source"].rstrip("/") + "/"]
         files = {}

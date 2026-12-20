@@ -3,3 +3,4 @@ __pycache__/
 
 # Your own settings. Start with a copy of examples/bitsavers.
 /configs/
+/*-configs/

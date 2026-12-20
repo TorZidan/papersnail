@@ -1,4 +1,4 @@
-"""The shared pages: index.html, which lists all published indexes, pdf-viewer.html and how.html.
+"""The shared pages: index.html, which lists all published indexes, pdf-viewer.html, how.html and the icons.
 
 They belong to the destination and not to one index. They are made from all configuration files in the
 folder, and refreshed whenever an index is published.
@@ -10,6 +10,7 @@ from .errors import ConfigError, StepError
 from .state import StateStore, fill_template
 
 SITE = Path(__file__).resolve().parents[1] / "site"
+ICONS = ("favicon.ico", "favicon.svg", "apple-touch-icon.png")
 
 
 def destinations(folder) -> list:
@@ -46,8 +47,12 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
         "PAGE_TITLE": home["title"], "SOURCE_LABEL": home["source_label"], "SOURCE_URL": home["source_url"],
         "HOW_PAGE": "how.html" if home["how_page"] else "", "INDICES": indices}))
     (target / "pdf-viewer.html").write_bytes(viewer_page(indices))
+    for icon in ICONS:
+        (target / icon).write_bytes((SITE / icon).read_bytes())
     if home["how_page"]:
         (target / "how.html").write_bytes(Path(home["how_page"]).read_bytes())
+    if home["robots_txt"]:
+        (target / "robots.txt").write_bytes(Path(home["robots_txt"]).read_bytes())
 
 
 def viewer_page(indices) -> bytes:

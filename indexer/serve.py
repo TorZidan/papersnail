@@ -14,7 +14,7 @@ from . import home
 from .errors import StepError
 
 CONFIG_SECONDS = 3  # How long the settings are remembered. One search can take more than 100 requests.
-SHARED_PAGES = ("index.html", "pdf-viewer.html", "how.html")
+SHARED_PAGES = ("index.html", "pdf-viewer.html", "how.html", "robots.txt") + home.ICONS
 
 
 def make_server(folder, bind: str, port: int) -> http.server.ThreadingHTTPServer:
@@ -46,10 +46,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _answer(self, send_file):
         name = self._name()
-        if name == "favicon.ico":
-            self.send_response(204)
-            self.end_headers()
-        elif name in SHARED_PAGES:
+        if name in SHARED_PAGES:
             self._send_shared_page(name)
         elif name and Path(self.translate_path(self.path)).is_file():
             send_file()
@@ -74,11 +71,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _send_shared_page(self, name):
         try:
             content = _shared_page(self.configs, name)
+        except FileNotFoundError:  # Such as how.html or robots.txt, if they are not set.
+            self.send_error(404)
+            return
         except (StepError, OSError) as e:
             self.send_error(404, explain=str(e))
             return
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", self.guess_type(name))
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         if self.command != "HEAD":

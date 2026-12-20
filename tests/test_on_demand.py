@@ -161,6 +161,28 @@ class OnDemandTest(unittest.TestCase):
         code, ran, text = self.run_pipeline()
         self.assertEqual((code, ran), (0, ["acquire"]), text)
 
+    def test_exclude(self):
+        make_pdf(self.source / "other/b.pdf", "words " * 20)
+        self.run_pipeline("--only", "acquire")
+        listed = lambda: set(json.loads((self.root / ".state/acquire.json").read_text())["files"])
+        before = listed()
+        self.assertIn("other/b.pdf", before)
+        self.data["steps"]["acquire"]["exclude"] = ["/other/"]
+        self.write_config()
+        self.assertEqual(self.run_pipeline("--only", "acquire")[0], 0)
+        self.assertEqual(listed(), {n for n in before if not n.startswith("other/")})
+        self.data["steps"]["acquire"]["exclude"] = [1]
+        self.write_config()
+        self.assertEqual(self.run_pipeline("--only", "acquire")[0], 2)
+
+    def test_read_only_folder_at_the_source(self):
+        folder = next(p.parent for p in self.source.rglob("*.pdf") if p.parent != self.source)
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        code, _, text = self.run_pipeline()
+        self.assertEqual(code, 0, text)
+        self.assertEqual([p for p in self.root.rglob("*") if p.is_dir() and not p.stat().st_mode & 0o200], [])
+
     def test_status(self):
         self.run_pipeline()
         out = io.StringIO()

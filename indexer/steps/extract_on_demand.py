@@ -154,9 +154,11 @@ class ExtractOnDemand(Extract):
             temp, listing = self.cfg.state / "rsync-tmp", self.cfg.state / "rsync-files"
             shutil.rmtree(temp, ignore_errors=True)
             temp.mkdir(parents=True)
-            listing.write_bytes(b"\0".join(n.encode("utf-8", "surrogateescape") for n in wanted))
+            # Each name ends with a NUL byte, also the last one, or rsync may reject or skip that one.
+            listing.write_bytes(b"".join(n.encode("utf-8", "surrogateescape") + b"\0" for n in wanted))
             source = self.cfg.steps["acquire"]["source"].rstrip("/") + "/"
-            command = ["rsync", "-a", "--timeout=600", "--from0", f"--files-from={listing}", f"--temp-dir={temp}",
+            # --chmod: the source can have read-only folders, from which we could not delete files.
+            command = ["rsync", "-a", "--chmod=Du+w", "--timeout=600", "--from0", f"--files-from={listing}", f"--temp-dir={temp}",
                        source, f"{self.cfg.input}/"]
             # 23 and 24: some files could not be copied, such as when they were just renamed.
             if self.progress.enabled:

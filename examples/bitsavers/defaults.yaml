@@ -9,6 +9,7 @@ home:
   source_label: Bitsavers.org
   source_url: https://bitsavers.org/pdf/
   # how_page: how.html       # your own page about the site, in this folder
+  # robots_txt: robots.txt   # rules for web crawlers, in this folder
 
 steps:
   acquire:
@@ -31,7 +32,7 @@ steps:
     language: en
     site:
       title: Search of Bitsavers PDF Documents
-      search_elsewhere:       # optional: shown as "Alternatively, search ..."; {query} is the search text
+      search_elsewhere:       # optional: shown as "Alternatively, ... or search ..."; {query} is the search text
         text: all of Bitsavers at archive.org
         url: https://archive.org/details/bitsavers?sin=TXT&query={query}
 

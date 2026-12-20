@@ -23,7 +23,7 @@ from unittest import mock
 import fitz
 import yaml
 
-from indexer import runner
+from indexer import home, runner
 from indexer.config import check_conflicts, index_files, load_config
 from indexer.errors import ConfigError
 from indexer.steps import index as index_step
@@ -98,6 +98,8 @@ class PipelineTest(unittest.TestCase):
         self.assertIn(b"index-apple.html", published.pop("index.html"))
         self.assertIn(b"https://example.org/", published.pop("pdf-viewer.html"))
         expected.pop("pdf-viewer.html")  # A local version, see home.py.
+        for icon in home.ICONS:
+            self.assertEqual(published.pop(icon), (home.SITE / icon).read_bytes())
         self.assertEqual(expected, published)
 
     def texts(self):
@@ -115,6 +117,7 @@ class PipelineTest(unittest.TestCase):
         self.assertIn('const page_title = "T \\u003c1>";', page)
         self.assertIn("const file_count = 4;", page)
         self.assertIn("const search_elsewhere = null;", page)
+        self.assertIn('const source_url = "https://example.org/";', page)
 
         before = {p: p.stat().st_mtime_ns for p in self.root.rglob("*") if p.is_file() and "logs" not in p.parts}
         code, ran, _ = self.run_pipeline()

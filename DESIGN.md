@@ -131,6 +131,7 @@ home:                         # the home page
   source_label: Bitsavers.org
   source_url: https://bitsavers.org/pdf/
   how_page: ''                # your own page about the site, published as how.html
+  robots_txt: ''              # rules for web crawlers, published as robots.txt
 
 steps:
   acquire:
@@ -253,6 +254,8 @@ site works in any folder.
   is enough, as they do not need a new index.
 - **pdf-viewer.html:** the PDF viewer. It links each document to the place it came from, using the `source_url` of its index.
 - **how.html:** optional, and published as is. It is your own page, set with `how_page`.
+- **robots.txt:** optional, and published as is. It tells web crawlers what to leave alone, set with `robots_txt`.
+- **Icons:** `favicon.svg`, and `favicon.ico` and `apple-touch-icon.png` made from it, for older browsers and phones.
 
 All but the search page are shared by the indexes, and refreshed whenever one of them is published.
 
@@ -282,7 +285,7 @@ For collections that are too large to keep. The steps `ocr`, `index` and `publis
 
 | Step | Type | What it does |
 |---|---|---|
-| acquire | `rsync_list` | Records the names, sizes and dates of the source files, without downloading them. |
+| acquire | `rsync_list` | Records the names, sizes and dates of the source files, without downloading them. `exclude` leaves out files or folders, such as `/EDN/`. |
 | locate | `archive_org` | Finds the files that visitors can load from archive.org. |
 | extract | `pdf_to_html_on_demand` | Downloads new and changed PDFs in batches, extracts the text, and deletes the PDFs that need not be hosted. |
 
