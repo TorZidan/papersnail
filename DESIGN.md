@@ -24,6 +24,9 @@ Goals:
 - A broken run never damages the published site.
 - Another index needs only a new YAML file.
 
+There are two sets of modules for the first steps: the simple ones described here, and those for on-demand processing
+(section 5.7), which keep only the PDFs that have to be hosted.
+
 Not implemented: OCR, files other than PDF, a page to browse the files, incremental indexing (section 5.4), and running several
 indexes at once.
 
@@ -81,7 +84,8 @@ papersnail/
 │   ├── home.py                      the pages shared by all indexes
 │   ├── pdf_to_html.py               converts one PDF, in a separate process
 │   ├── progress.py                  the progress bar
-│   └── steps/                       acquire, ocr, extract, index, publish
+│   ├── archive_org.py               finds files at archive.org
+│   └── steps/                       acquire, locate, ocr, extract, index, publish
 ├── site/                            templates: home.html, index.html, pdf-viewer.html
 ├── examples/                        settings to start with
 ├── configs/                         your own settings, ignored by git
@@ -163,7 +167,7 @@ steps:
     max_delete: 2000
 ```
 
-- `type` selects the implementation. Version 1 has only the types above, plus `command` for `acquire`, which runs
+- `type` selects the implementation. Besides the types above there are those of section 5.7, and `command` for `acquire`, which runs
   any shell command that fills `input/` (curl, wget, rclone, ftp). More types are added when an index needs them.
 - Unknown keys and missing values are errors, reported before any step runs.
 - Credentials stay in rclone's own configuration, never in these files.
@@ -267,6 +271,38 @@ and have to be deleted by hand.
 
 **Serving:** R2 does not serve `index.html` for a folder address. Share the full address, `.../index.html`, or
 use your own domain and add a redirect rule for `/` in Cloudflare.
+
+### 5.7 On-demand processing
+
+For collections that are too large to keep. The steps `ocr`, `index` and `publish` are the same as before.
+
+| Step | Type | What it does |
+|---|---|---|
+| acquire | `rsync_list` | Records the names, sizes and dates of the source files, without downloading them. |
+| locate | `archive_org` | Finds the files that visitors can load from archive.org. |
+| extract | `pdf_to_html_on_demand` | Downloads new and changed PDFs in batches, extracts the text, and deletes the PDFs that need not be hosted. |
+
+So `input/` contains only the PDFs to host, and `publish` uploads exactly those.
+
+**Finding files:** an item in the collection has the path of its PDF as title, and the size at the end of its identifier. The list of
+all items is downloaded at most every `refresh_days`, and shared by all indexes. A file matches if both path and size are the same.
+If only the size is the same, or if the name has unusual characters, which archive.org may have removed, then the PDF's MD5
+checksum is compared with that of the item. Without a match, we host the file.
+
+**OCR:** the matching PDF at archive.org is the same file as at the source, so either both have text or neither has. But for most PDFs
+without text, the Archive has recognized it, and added a second PDF to the item, `<name>_text.pdf`, which looks the same and has the
+text. With `use_ocr`, the step `extract` looks for it when a PDF has no text, takes the text from there, and lets the viewer
+open that version, so that it can highlight matches. It is not used if it has another number of pages, or hardly any text either.
+PDFs over `host_larger_than_mb` are treated the same way, if their searchable version is smaller than that.
+
+**Changes:** when a hosted file appears at archive.org, it is deleted locally and at the destination. When one disappears from there, it
+is downloaded again and hosted. A new list that is over 10% shorter than the previous one is taken as incomplete, and not used.
+
+**Telling the viewer:** the location is stored in the text file as Pagefind metadata, so each search result has it, and adds it to the
+link to the viewer as `archive=<item>/<file name>`. For links without it, the viewer tries our own copy first, and then looks in
+`index/<short name>/locations.json`. If archive.org fails, it tries our own copy.
+
+**Order:** the state is saved before any PDF is deleted. After an interruption, the next run deletes what is left over.
 
 ## 6. Command line
 

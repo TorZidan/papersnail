@@ -28,7 +28,7 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
         home = home or cfg.home
         site = cfg.steps["index"]["site"]
         indices.append({"page": cfg.page, "label": site["source_label"],
-                        "files_path": cfg.files_path, "source_url": site["source_url"],
+                        "files_path": cfg.files_path, "index_path": cfg.index_path, "source_url": site["source_url"],
                         "file_count": state["files"], "searchable_count": state["pages"],
                         "last_change_date": state["date"]})
     if not indices:
@@ -45,8 +45,7 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
 
 def viewer_page(indices) -> bytes:
     """The PDF viewer, which links each document to the place it came from."""
-    sources = [{"files_path": index["files_path"], "source_url": index["source_url"]}
-               for index in indices if index["source_url"]]
+    sources = [{key: index[key] for key in ("files_path", "index_path", "source_url")} for index in indices]
     return fill_template(SITE / "pdf-viewer.html", {"SOURCES": sources})
 
 

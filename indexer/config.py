@@ -11,7 +11,7 @@ import yaml
 from .errors import ConfigError
 
 DEFAULTS_FILE = "defaults.yaml"
-STEP_NAMES = ["acquire", "ocr", "extract", "index", "publish"]
+STEP_NAMES = ["acquire", "locate", "ocr", "extract", "index", "publish"]
 
 REQUIRED = object()
 
@@ -24,6 +24,21 @@ SCHEMA = {
             "max_delete": (int, 50),
         },
         "command": {"command": (str, REQUIRED)},
+        "rsync_list": {
+            "source": (str, REQUIRED),
+            "include": (list, REQUIRED),
+            "max_delete": (int, 50),
+        },
+    },
+    "locate": {
+        "none": {},
+        "archive_org": {
+            "collection": (str, REQUIRED),
+            "path_prefix": (str, ""),
+            "host_larger_than_mb": ((int, float), 200),
+            "refresh_days": ((int, float), 7),
+            "use_ocr": (bool, True),
+        },
     },
     "ocr": {"none": {}},
     "extract": {
@@ -31,6 +46,13 @@ SCHEMA = {
             "workers": (int, 4),
             "timeout_seconds": ((int, float), 300),
             "max_failed_percent": ((int, float), 2),
+        },
+        "pdf_to_html_on_demand": {
+            "workers": (int, 4),
+            "timeout_seconds": ((int, float), 300),
+            "max_failed_percent": ((int, float), 2),
+            "batch_gb": ((int, float), 5),
+            "min_free_gb": ((int, float), 10),
         },
     },
     "index": {
@@ -47,6 +69,7 @@ SCHEMA = {
             "destination": (str, REQUIRED),
             "transfers": (int, 20),
             "max_delete": (int, 2000),
+            "delete_old_files": (bool, True),
         },
     },
 }
@@ -84,6 +107,7 @@ class Config:
         # Where things are in output/ and at the destination, which several indexes can share.
         # Only this index may change or delete files in these two folders.
         short_name = steps["index"]["short_name"]
+        self.on_demand = steps["acquire"]["type"] == "rsync_list"  # Most PDFs are not kept locally.
         self.files_path = str(PurePosixPath(steps["index"]["files_path"]))
         self.index_path = f"index/{short_name}"
         self.page = f"index-{short_name}.html"
@@ -117,9 +141,10 @@ def load_config(path) -> Config:
         raise ConfigError(f"steps: unknown step(s): {_names(unknown)}")
     steps = {}
     for step in STEP_NAMES:
-        if step not in top["steps"]:
+        if step not in top["steps"] and step != "locate":
             raise ConfigError(f"steps: '{step}' is missing")
-        steps[step] = _check_step(step, top["steps"][step])
+        steps[step] = _check_step(step, top["steps"].get(step, {"type": "none"}))
+    _check_on_demand(steps)
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", steps["index"]["short_name"]):
         raise ConfigError(f"steps.index: 'short_name' can have only letters, digits, '_' and '-': "
@@ -216,6 +241,14 @@ def _check_step(step, data) -> dict:
     return result
 
 
+def _check_on_demand(steps):
+    listed, on_demand = steps["acquire"]["type"] == "rsync_list", steps["extract"]["type"] == "pdf_to_html_on_demand"
+    if listed != on_demand:
+        raise ConfigError("steps: 'rsync_list' in acquire and 'pdf_to_html_on_demand' in extract need each other")
+    if steps["locate"]["type"] != "none" and not listed:
+        raise ConfigError("steps.locate: needs 'rsync_list' in acquire and 'pdf_to_html_on_demand' in extract")
+
+
 def _check(data, schema, where) -> dict:
     if not isinstance(data, dict):
         raise ConfigError(f"{where}: expected a set of 'key: value' settings")
@@ -230,7 +263,7 @@ def _check(data, schema, where) -> dict:
             result[key] = default
             continue
         value = data[key]
-        if not isinstance(value, kind) or isinstance(value, bool):
+        if not isinstance(value, kind) or (isinstance(value, bool) and kind is not bool):
             raise ConfigError(f"{where}: '{key}' has the wrong type: {value!r}")
         result[key] = value
     return result

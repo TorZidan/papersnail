@@ -1,7 +1,10 @@
+import re
 import subprocess
 import time
 
 from ..errors import StepError
+from ..progress import size
+from ..state import scan
 
 
 class Step:
@@ -29,6 +32,12 @@ class Step:
     def verify(self):
         """Raises StepError if the last outcome is too bad to continue, even with nothing to do."""
 
+    def source_files(self) -> dict:
+        """All files of this index, as {relative path: [size, time]}, also those that are not kept locally."""
+        if self.cfg.on_demand:
+            return self.ctx.store.load("acquire").get("files", {})
+        return scan(self.cfg.ocr)
+
     def load_state(self) -> dict:
         return self.ctx.store.load(self.name)
 
@@ -52,7 +61,7 @@ class Step:
             self.log.debug("%s", result.stderr.strip())
         return result
 
-    def execute_with_progress(self, command, on_line):
+    def execute_with_progress(self, command, on_line, ok=(0,)):
         """Like execute(), but passes each line the program prints to on_line while it runs.
 
         on_line returns the text to keep for the log or the error message, or None.
@@ -76,8 +85,25 @@ class Step:
                 raise
             finally:
                 self.progress.clear()
-        if process.returncode != 0:
+        if process.returncode not in ok:
             tail = "\n".join(kept[-15:])
             raise StepError(f"{command[0]} failed with exit code {process.returncode}:\n{tail}")
         if kept:
             self.log.debug("%s", "\n".join(kept))
+
+    def rsync_with_progress(self, command, ok=(0,)):
+        """Runs rsync and shows its progress."""
+        def on_line(line):
+            #     30,000,000  33%   41.4MB/s    0:00:00 (xfr#1, to-chk=2/4)
+            match = re.match(r"\s*([\d,.]+)B?\s+(\d+)%\s+(\S+)\s+(\S+)", line)
+            if not match:
+                return line
+            done, percent, speed, time = match.groups()
+            count = int(re.sub(r"\D", "", done))
+            self.progress.update("Downloading", int(percent) / 100,
+                                 f"{size(count)}, {speed}, {time}")
+            return None
+
+        # --no-inc-recursive: the total is known from the start.
+        self.execute_with_progress(
+            command[:1] + ["--info=progress2", "--no-inc-recursive"] + command[1:], on_line, ok)

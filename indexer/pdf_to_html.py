@@ -1,11 +1,12 @@
 """Converts one PDF file to an HTML file with its text, one <div> per page, for Pagefind.
 
 Runs as a separate process for each file, because a damaged
-PDF can crash or hang MuPDF:  python -m indexer.pdf_to_html SOURCE.pdf TARGET.html
+PDF can crash or hang MuPDF:  python -m indexer.pdf_to_html SOURCE.pdf TARGET.html TITLE
 Prints {"pages": ..., "chars": ...}. Exit codes: 1 = bad PDF, 3 = cannot write the result.
 """
 import html
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -31,9 +32,9 @@ HEAD = """<!DOCTYPE html>
 <body>"""
 
 
-def convert(source: Path):
+def convert(source: Path, title: str):
     """Returns (html text, number of pages, number of non-blank characters at page level)."""
-    title = source.name.encode("utf-8", "replace").decode("utf-8")
+    title = title.encode("utf-8", "replace").decode("utf-8")
     parts = [HEAD.format(title=html.escape(title))]
     chars = 0
     with fitz.open(source, filetype="pdf") as doc:
@@ -51,10 +52,21 @@ def convert(source: Path):
     return "\n".join(parts), pages, chars
 
 
+def set_location(path: Path, archive):
+    """Records in the HTML where the PDF is at archive.org. Pagefind adds it to the search results."""
+    text = path.read_text(encoding="utf-8")
+    new = re.sub(r'<meta data-pagefind-meta="archive\[content\]" content="[^"]*">\n', "", text, count=1)
+    if archive:
+        tag = f'<meta data-pagefind-meta="archive[content]" content="{html.escape(archive)}">\n'
+        new = new.replace("</head>\n", tag + "</head>\n", 1)
+    if new != text:
+        write_if_changed(path, new.encode("utf-8"))
+
+
 def main():
     source, target = Path(sys.argv[1]), Path(sys.argv[2])
     try:
-        text, pages, chars = convert(source)
+        text, pages, chars = convert(source, sys.argv[3])
     except Exception as e:
         print(f"{type(e).__name__}: {e}", file=sys.stderr)
         return 1

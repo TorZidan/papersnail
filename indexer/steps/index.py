@@ -28,7 +28,7 @@ class Index(Step):
         binary = Path(self.settings["binary"])
         if not binary.is_file():
             raise StepError(f"Pagefind is not at {binary}")
-        return digest([self.settings, self.cfg.home, files, scan(self.cfg.text), file_digest(binary),
+        return digest([self.settings, self.cfg.home, files, self._locations(), scan(self.cfg.text), file_digest(binary),
                        [file_digest(SITE / page) for page in TEMPLATES], file_digest(Path(__file__))])
 
     def pending(self):
@@ -40,12 +40,12 @@ class Index(Step):
         outputs = [self.cfg.index / "pagefind-entry.json"] + [self.cfg.output / self.cfg.page, self.cfg.output / "pdf-viewer.html"]
         if not all(p.is_file() for p in outputs) or not all(link_ok(*item) for item in self._links().items()):
             return "some of the output is missing"
-        if state["signature"] != self._signature(scan(self.cfg.ocr)):
+        if state["signature"] != self._signature(self.source_files()):
             return "the text, files, pages or settings have changed"
         return None
 
     def run(self):
-        files = scan(self.cfg.ocr)
+        files = self.source_files()
         signature = self._signature(files)
         state = self.load_state()
         files_hash = digest(files)
@@ -65,6 +65,17 @@ class Index(Step):
         self.save_state(signature=signature, files_hash=files_hash, date=date, pages=pages, files=len(files))
         self.log.info("Indexed %d of %d files; the others have no text", pages, len(files))
 
+    def _locations(self) -> dict:
+        """The files at archive.org, as {path: "item/file name"}, or only "item" if the file name is the same."""
+        if not self.cfg.on_demand:
+            return {}
+        result = {}
+        for name, record in self.ctx.store.load("extract").get("files", {}).items():
+            if record.get("archive"):
+                item, _, file_name = record["archive"].partition("/")
+                result[name] = item if file_name == name.rsplit("/", 1)[-1] else record["archive"]
+        return result
+
     def _build_bundle(self) -> int:
         new, old = self.cfg.root / "index.new", self.cfg.root / "index.old"
         for folder in (new, old):
@@ -79,6 +90,9 @@ class Index(Step):
             raise StepError(f"Pagefind did not produce a usable index: {e!r}")
         if pages == 0:
             raise StepError("Pagefind indexed no pages")
+        if self.cfg.on_demand:
+            # For links to the viewer that do not say where the file is. Search results do.
+            (new / "locations.json").write_text(json.dumps(self._locations(), sort_keys=True), encoding="ascii")
         if self.cfg.index.exists():
             os.rename(self.cfg.index, old)
         os.rename(new, self.cfg.index)
@@ -103,4 +117,4 @@ class Index(Step):
         write_if_changed(self.cfg.output / self.cfg.page, fill_template(SITE / "index.html", values))
         # Only for trying out output/ locally. The published one knows all indexes: see home.py.
         write_if_changed(self.cfg.output / "pdf-viewer.html", home.viewer_page(
-            [{"files_path": self.cfg.files_path, "source_url": site["source_url"]}]))
+            [{"files_path": self.cfg.files_path, "index_path": self.cfg.index_path, "source_url": site["source_url"]}]))

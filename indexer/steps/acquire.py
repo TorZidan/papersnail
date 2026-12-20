@@ -1,9 +1,7 @@
 import os
-import re
 import shutil
 
 from ..errors import StepError
-from ..progress import size
 from .base import Step
 
 
@@ -45,23 +43,6 @@ class Acquire(Step):
                 (added if "+++" in flags else changed).append(name)
         return added, changed, deleted
 
-    def _transfer(self, command):
-        """Runs rsync and shows its progress."""
-        def on_line(line):
-            #     30,000,000  33%   41.4MB/s    0:00:00 (xfr#1, to-chk=2/4)
-            match = re.match(r"\s*([\d,.]+)B?\s+(\d+)%\s+(\S+)\s+(\S+)", line)
-            if not match:
-                return line
-            done, percent, speed, time = match.groups()
-            count = int(re.sub(r"\D", "", done))
-            self.progress.update("Downloading", int(percent) / 100,
-                                 f"{size(count)}, {speed}, {time}")
-            return None
-
-        # --no-inc-recursive: the total is known from the start.
-        self.execute_with_progress(
-            command[:1] + ["--info=progress2", "--no-inc-recursive"] + command[1:], on_line)
-
     def _report(self, added, changed, deleted, verb=""):
         self.log.info("Files %sadded: %d, changed: %d, deleted: %d", verb, len(added), len(changed), len(deleted))
         for label, names in (("added", added), ("changed", changed), ("deleted", deleted)):
@@ -80,7 +61,7 @@ class Acquire(Step):
         temp.mkdir(parents=True)
         command = self._command(f"--max-delete={limit}", f"--temp-dir={temp}")
         if self.progress.enabled and (added or changed):
-            self._transfer(command)
+            self.rsync_with_progress(command)
         else:
             self.execute(command)
         shutil.rmtree(temp, ignore_errors=True)

@@ -47,7 +47,8 @@ class Publish(Step):
         for name in (self.cfg.page, f"{self.cfg.index_path}/{ENTRY}"):
             if name not in local:
                 raise StepError(f"output/{name} is missing, so there is nothing to publish")
-        if not any(name.startswith(self.cfg.files_path + "/") for name in local):
+        # With on-demand processing, it is possible that all files are at archive.org.
+        if not self.cfg.on_demand and not any(name.startswith(self.cfg.files_path + "/") for name in local):
             raise StepError(f"output/{self.cfg.files_path} has no files")
         self._check_deletions(local)
 
@@ -64,7 +65,8 @@ class Publish(Step):
                        "--include", f"/{self.cfg.page}")
         self.update_home()
         # Now delete what is gone.
-        self._transfer("4/4 clean up", n_files, "sync", *files, "--fast-list", *limit)
+        if self.settings["delete_old_files"]:
+            self._transfer("4/4 clean up", n_files, "sync", *files, "--fast-list", *limit)
         self._transfer("4/4 clean up", n_index, "sync", *index, "--fast-list", "--checksum", *limit)
         self.save_state(signature=signature, destination=self.settings["destination"])
         self.log.info("Published %d files to %s, search page: %s", len(local), self.settings["destination"],
@@ -79,7 +81,8 @@ class Publish(Step):
     def preview(self):
         """Used by --dry-run."""
         for folder in (self.cfg.files_path, self.cfg.index_path):
-            result = self._rclone("sync", *self._pair(folder), "--fast-list", "--dry-run", "--size-only",
+            action = "sync" if folder == self.cfg.index_path or self.settings["delete_old_files"] else "copy"
+            result = self._rclone(action, *self._pair(folder), "--fast-list", "--dry-run", "--size-only",
                                   "--stats-one-line")
             for line in result.stderr.splitlines()[-1:]:
                 self.log.info("%s: %s", folder, line)
@@ -90,7 +93,8 @@ class Publish(Step):
 
     def _check_deletions(self, local):
         remote = set()
-        for folder in (self.cfg.files_path, self.cfg.index_path):
+        folders = [self.cfg.files_path] if self.settings["delete_old_files"] else []
+        for folder in folders + [self.cfg.index_path]:
             # rclone's exit code 3 means that the folder does not exist yet.
             result = self.execute(["rclone", "lsf", "--recursive", "--files-only", "--fast-list",
                                    self._pair(folder)[1]], ok=(0, 3))

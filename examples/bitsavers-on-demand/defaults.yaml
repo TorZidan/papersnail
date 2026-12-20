@@ -1,0 +1,50 @@
+# Settings shared by all indexes in this folder. An index's own file overrides them one by one;
+# lists are replaced as a whole. "pipeline.py show CONFIG" prints the combined result.
+
+root: ~/indices/{name}       # {name} is the name of the index
+
+# The home page, index.html, which lists all published indexes.
+home:
+  title: Search of Bitsavers PDF Documents
+  source_label: Bitsavers.org
+  source_url: https://bitsavers.org/pdf/
+  # how_page: how.html       # your own page about the site, in this folder
+
+steps:
+  acquire:
+    type: rsync_list          # only lists the files, without downloading them
+    include: ["*.[pP][dD][fF]"]
+    max_delete: 50            # stop if the source suddenly loses more files than this
+
+  locate:
+    type: archive_org         # visitors load PDFs from archive.org if it has them
+    collection: bitsavers
+    host_larger_than_mb: 200  # host larger files anyway, because archive.org sends only whole files
+    refresh_days: 7           # how often to get the list of files at archive.org
+    use_ocr: true             # if a PDF has no text, use the searchable version that archive.org has made of it
+
+  ocr:
+    type: none                # makes ocr/ a link to input/
+
+  extract:
+    type: pdf_to_html_on_demand   # downloads PDFs, and deletes those that need not be hosted
+    batch_gb: 5               # how much to download at a time
+    min_free_gb: 10           # disk space that has to stay free
+    workers: 8
+    timeout_seconds: 300      # per file
+    max_failed_percent: 2     # above this, stop before indexing
+
+  index:
+    type: pagefind
+    binary: pagefind          # a name in PATH, or a full path; ~ is your home folder
+    language: en
+    site:
+      title: Search of Bitsavers PDF Documents
+      links: []               # other indexes to link to, as {text: ..., url: ...}
+
+  publish:
+    type: rclone
+    destination: cloudflare:my-bucket    # shared: each index changes only its own folders and page
+    transfers: 20
+    max_delete: 2000
+    delete_old_files: true    # false: never delete PDFs at the destination

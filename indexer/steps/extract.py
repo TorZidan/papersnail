@@ -82,7 +82,7 @@ class Extract(Step):
 
         for name in orphans:
             self._remove(name)
-        self._remove_empty_folders()
+        self._remove_empty_folders(self.cfg.text)
         self.ctx.failed_files += len(failed)
         few = sum(1 for r in records.values() if r.get("chars", FEW_CHARS) < FEW_CHARS)
         self.log.info("Converted: %d, failed: %d, old text files removed: %d. Files with almost no text: %d of %d",
@@ -96,9 +96,10 @@ class Extract(Step):
             raise StepError(f"Text extraction failed for {failed} of {len(files)} files, more than "
                             f"max_failed_percent ({limit}). See 'status', and use --retry-failed to try again.")
 
-    def _convert(self, name) -> dict:
+    def _convert(self, name, pdf=None) -> dict:
+        """Extracts the text of a PDF in ocr/, or of `pdf`, which is another version of it."""
         command = [sys.executable, "-m", "indexer.pdf_to_html",
-                   str(self.cfg.ocr / name), str(self.cfg.text / (name + ".html"))]
+                   str(pdf or self.cfg.ocr / name), str(self.cfg.text / (name + ".html")), Path(name).name]
         try:
             # A separate session, so that Ctrl-C stops the pipeline and not the conversion, which
             # would then be recorded as failed.
@@ -124,7 +125,7 @@ class Extract(Step):
         except FileNotFoundError:
             pass
 
-    def _remove_empty_folders(self):
-        for parent, _, _ in os.walk(self.cfg.text, topdown=False):
-            if Path(parent) != self.cfg.text and not os.listdir(parent):
+    def _remove_empty_folders(self, folder):
+        for parent, _, _ in os.walk(folder, topdown=False):
+            if Path(parent) != folder and not os.listdir(parent):
                 os.rmdir(parent)

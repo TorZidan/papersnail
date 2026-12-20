@@ -1058,7 +1058,7 @@
         document.getElementById('download-pdf').addEventListener('click', () => {
             if (pdfDocUrl) {
                 const link = document.createElement('a');
-                link.href = pdfDocUrl; link.download = pdfDocUrl.split('/').pop();
+                link.href = downloadUrl; link.download = pdfDocUrl.split('/').pop();
                 document.body.appendChild(link); link.click(); document.body.removeChild(link);
             }
         });
@@ -1071,10 +1071,10 @@
         const pdfDocUrl = (urlParams.get('f') || urlParams.get('file') || urlParams.get('filename') || '').trim();
 
         // Link to the same document at the place it came from. The button stays hidden if that is unknown.
-        // This page is a template: the pipeline fills in the sources, a list of {files_path, source_url}.
+        // This page is a template: the pipeline fills in the sources, a list of {files_path, index_path, source_url}.
         const sources = @@SOURCES@@;
         const source = sources.find(s => pdfDocUrl.startsWith(s.files_path + '/'));
-        if (source) {
+        if (source && source.source_url) {
             const sourceDocUrl = source.source_url.replace(/\/*$/, '') + pdfDocUrl.slice(source.files_path.length);
             const viewSourceButton = document.getElementById('view-source');
             viewSourceButton.textContent = 'View at ' + new URL(sourceDocUrl).hostname;
@@ -1272,10 +1272,42 @@
             updateSearchSidebarActiveState(currentPageNum);
         };
 
+        // The PDF file can be on this website or at archive.org, which allows other websites to load its files only
+        // through /cors/. A location there is "item/file name", or only "item" if the file name is the same as here.
+        let downloadUrl = pdfDocUrl;
+        const loadFromArchive = async (location) => {
+            const [item, name = decodeURIComponent(pdfDocUrl).split('/').pop()] = location.split('/');
+            if (!/^[A-Za-z0-9._-]+$/.test(item)) throw new Error('Invalid location: ' + location);
+            const path = item + '/' + encodeURIComponent(name);
+            const pdf = await pdfjsLib.getDocument('https://archive.org/cors/' + path).promise;
+            downloadUrl = 'https://archive.org/download/' + path;
+            return pdf;
+        };
+        const loadPdf = async () => {
+            const location = urlParams.get('archive');
+            if (location) {
+                try {
+                    return await loadFromArchive(location);
+                } catch (err) {
+                    console.warn('Cannot load the file from archive.org', err);
+                }
+            }
+            try {
+                return await pdfjsLib.getDocument(pdfDocUrl).promise;
+            } catch (err) {
+                // Links that do not say where the file is, such as old ones: look it up.
+                const response = !location && source && await fetch(source.index_path + '/locations.json');
+                const locations = response && response.ok ? await response.json() : {};
+                const found = locations[decodeURIComponent(pdfDocUrl).slice(source ? source.files_path.length + 1 : 0)];
+                if (!found) throw err;
+                return loadFromArchive(found);
+            }
+        };
+
         if (pdfDocUrl) {
             searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...</li>';
             document.body.style.cursor = 'wait';
-            pdfjsLib.getDocument(pdfDocUrl).promise.then(async (_pdfDoc) => {
+            loadPdf().then(async (_pdfDoc) => {
                 pdfDoc = _pdfDoc;
                 pageNumDisplayDiv.textContent = pdfDoc.numPages;
                 await buildPagePlaceholders();

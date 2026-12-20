@@ -346,10 +346,11 @@ class ConfigTest(unittest.TestCase):
             return load_config(f.name)
 
     def test_the_examples_are_valid(self):
-        files = index_files(EXAMPLES)
-        self.assertTrue(files)
-        for path in files:
-            check_conflicts(path, load_config(path))
+        for folder in (REPO / "examples").iterdir():
+            files = index_files(folder)
+            self.assertTrue(files)
+            for path in files:
+                check_conflicts(path, load_config(path))
 
     def test_bad_destinations(self):
         for bad in ("cloudflare:", "cloudflare:/", "cloudflare:bucket/..", "/", "//", "relative/path"):

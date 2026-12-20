@@ -182,7 +182,7 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertIn('const how_page = "how.html";', (self.dir / "site/index-one.html").read_text())
         viewer = (self.dir / "site/pdf-viewer.html").read_text()
         for name in ("one", "two"):
-            self.assertIn(f'{{"files_path": "pdf/{name}", "source_url": "https://example.org"}}', viewer)
+            self.assertIn(f'{{"files_path": "pdf/{name}", "index_path": "index/{name}", "source_url": "https://example.org"}}', viewer)
 
     def test_home_page_failure_is_retried(self):
         with mock.patch("indexer.home.write_pages", side_effect=OSError("simulated")):

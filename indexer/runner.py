@@ -16,7 +16,7 @@ from .config import STEP_NAMES, check_conflicts, index_files, load_config
 from .errors import ConfigError, StepError
 from .progress import ConsoleHandler, Progress
 from .state import StateStore
-from .steps import STEPS
+from .steps import make_step
 from .steps.extract import FEW_CHARS
 
 OK, FAILED, BAD_CONFIG, ALREADY_RUNNING, SOME_FILES_FAILED = range(5)
@@ -198,7 +198,9 @@ def _run_steps(ctx, names) -> int:
     name = ""
     try:
         for name in names:
-            step = STEPS[name](ctx)
+            if ctx.cfg.steps[name] == {"type": "none"} and name == "locate":
+                continue
+            step = make_step(name, ctx)
             reason = step.pending()
             if reason:
                 log.info("[%s] %s", name, reason)
@@ -225,7 +227,7 @@ def _dry_run(ctx, names) -> int:
                  "earlier steps would cause is not shown.")
     try:
         for name in names:
-            step = STEPS[name](ctx)
+            step = make_step(name, ctx)
             reason = step.pending()
             ctx.log.info("[%s] %s", name, reason or "nothing to do")
             if reason and hasattr(step, "preview"):
@@ -241,7 +243,9 @@ def _status(cfg, list_files) -> int:
     ctx = Context(cfg, log)
     print(f"{cfg.name}  ({cfg.root})")
     for name in STEP_NAMES:
-        step = STEPS[name](ctx)
+        if name == "locate" and cfg.steps[name]["type"] == "none":
+            continue
+        step = make_step(name, ctx)
         last = step.load_state().get("completed_at", "never")
         try:
             pending = "always asks the source" if name == "acquire" else step.pending() or "up to date"
@@ -252,6 +256,10 @@ def _status(cfg, list_files) -> int:
     failed = {n: r["error"] for n, r in files.items() if "error" in r}
     few = sorted(n for n, r in files.items() if r.get("chars", FEW_CHARS) < FEW_CHARS)
     print(f"  Files: {len(files)}, failed extraction: {len(failed)}, almost no text (OCR candidates): {len(few)}")
+    if cfg.on_demand:
+        archived = sum(1 for r in files.values() if r.get("archive"))
+        ocr = sum(1 for r in files.values() if r.get("ocr"))
+        print(f"  At archive.org: {archived}, hosted by us: {len(files) - archived}, using archive.org's OCR: {ocr}")
     for name, error in sorted(failed.items()):
         print(_printable(f"    failed: {name}: {error}"))
     if list_files:

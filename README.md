@@ -15,8 +15,8 @@ with [Pagefind](https://pagefind.app), and publishes everything to Cloudflare R2
 ## Limitations
 
 - Only PDF files are supported.
-- There is no OCR yet. Scanned PDFs without a text layer are published, but cannot be found by searching. Each run reports how
-  many there are.
+- It does no OCR itself. Scanned PDFs without a text layer are published, but cannot be found by searching, unless a searchable
+  version is available (see [Keeping fewer PDFs](#keeping-fewer-pdfs)). Each run reports how many there are.
 - The pages and the search are made for documents in English.
 
 ## Requirements
@@ -82,6 +82,32 @@ just build        # the result is target/release/pagefind
    ```bash
    python pipeline.py run configs/bitsavers-pdf-apple.yaml
    ```
+
+## Keeping fewer PDFs
+
+By default, papersnail keeps a copy of every PDF on your computer, and publishes all of them. There is a second set of modules for
+large collections, which needs far less space:
+
+- It downloads the PDFs in batches, extracts their text, and deletes them.
+- PDFs that the [Internet Archive](https://archive.org) has too are not published. Visitors load them from there. Only the others
+  are kept and published.
+
+- If a PDF has no text, but the Internet Archive has made a searchable version of it, that version is indexed, and opened by the
+  viewer.
+
+This works for collections at the Internet Archive that are organized like
+[bitsavers](https://archive.org/details/bitsavers), where 98% of the files are available. To use it, start with
+`examples/bitsavers-on-demand`, or change these types in your settings:
+
+| Step | Default | On demand |
+|---|---|---|
+| `acquire` | `rsync` | `rsync_list` |
+| `locate` | `none` | `archive_org` (optional; without it, all PDFs are kept and published) |
+| `extract` | `pdf_to_html` | `pdf_to_html_on_demand` |
+
+**Before you switch an existing index:** its PDFs that are at the Internet Archive will be deleted, both on your computer and at the
+destination. To keep those at the destination for now, set `delete_old_files: false` in `publish`. You can switch back at any
+time, which downloads and publishes everything again.
 
 ## Commands
 
