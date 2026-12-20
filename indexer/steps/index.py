@@ -11,6 +11,7 @@ from .base import Step
 
 SITE = Path(__file__).resolve().parents[2] / "site"
 TEMPLATES = ["index.html", "pdf-viewer.html"]
+BUNDLE_VERSION = 1  # Increase this if a change in _build_bundle needs all indexes to be rebuilt.
 
 
 class Index(Step):
@@ -28,8 +29,15 @@ class Index(Step):
         binary = Path(self.settings["binary"])
         if not binary.is_file():
             raise StepError(f"Pagefind is not at {binary}")
-        return digest([self.settings, self.cfg.home, files, self._locations(), scan(self.cfg.text), file_digest(binary),
+        # The home page alone uses these two, so changing them does not need a new index.
+        site = {k: v for k, v in self.settings["site"].items() if k not in ("name", "description")}
+        return digest([{**self.settings, "site": site}, self.cfg.home, files, self._locations(), scan(self.cfg.text), file_digest(binary),
                        [file_digest(SITE / page) for page in TEMPLATES], file_digest(Path(__file__))])
+
+    def _bundle_signature(self):
+        """Everything that Pagefind's index depends on. If only the pages change, it does not have to be rebuilt."""
+        return digest([BUNDLE_VERSION, file_digest(Path(self.settings["binary"])), self.settings["language"],
+                       self.cfg.on_demand, self._locations(), scan(self.cfg.text)])
 
     def pending(self):
         if self.forced:
@@ -60,9 +68,14 @@ class Index(Step):
                 ensure_link(link, target)
             except FileExistsError as e:
                 raise StepError(str(e))
-        pages = self._build_bundle()
+        bundle = self._bundle_signature()
+        if not self.forced and state.get("bundle") == bundle and (self.cfg.index / "pagefind-entry.json").is_file():
+            pages = state["pages"]
+            self.log.info("The text has not changed, so only the pages are updated")
+        else:
+            pages = self._build_bundle()
         self._write_pages(files, date)
-        self.save_state(signature=signature, files_hash=files_hash, date=date, pages=pages, files=len(files))
+        self.save_state(signature=signature, bundle=bundle, files_hash=files_hash, date=date, pages=pages, files=len(files))
         self.log.info("Indexed %d of %d files; the others have no text", pages, len(files))
 
     def _locations(self) -> dict:
@@ -111,7 +124,6 @@ class Index(Step):
             "FILES_SIZE_MB": round(sum(size for size, _ in files.values()) / 1048576),
             "INDEX_SIZE_MB": round(sum(size for size, _ in scan(self.cfg.index).values()) / 1048576),
             "LAST_CHANGE_DATE": date,
-            "OTHER_INDICES": site["links"],
             "SEARCH_ELSEWHERE": site["search_elsewhere"] or None,
             "HOW_PAGE": "how.html" if self.cfg.home["how_page"] else "",
         }

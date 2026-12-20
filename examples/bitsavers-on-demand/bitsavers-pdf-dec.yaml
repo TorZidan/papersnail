@@ -12,8 +12,7 @@ steps:
     short_name: dec           # gives index-dec.html and index/dec/
     files_path: pdf/dec       # where the files are published
     site:
+      name: DEC
+      description: "Digital Equipment Corporation: PDP, VAX and other minicomputers"
       source_label: Bitsavers.org/pdf/dec
       source_url: https://bitsavers.org/pdf/dec/
-      links:
-        - text: Apple PDFs
-          url: index-apple.html

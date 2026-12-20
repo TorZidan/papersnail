@@ -158,7 +158,8 @@ steps:
       title: Search of Bitsavers PDF Documents
       source_label: Bitsavers.org/pdf/apple
       source_url: https://bitsavers.org/pdf/apple/
-      links: []               # other indexes to link to
+      name: Apple             # optional, for the home page; without it, source_label is used
+      description: Apple II, Lisa and Macintosh    # optional, also for the home page
 
   publish:
     type: rclone
@@ -236,7 +237,9 @@ The text of `x.pdf` is in `x.pdf.html`, not `x.html`. The search page then gets 
 3. Swap `index.new/` with `index/` by renaming, and delete the old one.
 4. Assemble `output/`: create the two links, and generate the pages from `site/`.
 
-Always rebuilding is simple. It takes about 11 seconds for `apple`, and 2 minutes for `dec`.
+Steps 1 to 3 are skipped if only the pages or their settings have changed, and not the text, the locations of the files, the
+language or Pagefind itself. Otherwise the whole index is rebuilt, which is simple. That takes about 10 seconds for `apple`, and
+4 minutes for `dec`. If a change of the code needs new indexes, increase `BUNDLE_VERSION` in `indexer/steps/index.py`.
 
 ### 5.5 Web pages
 
@@ -246,7 +249,8 @@ site works in any folder.
 - **index.html:** the search page, published as `index-<short name>.html`. Its date is that of the last *content change*. A "last
   checked" date would alter the page, and so cause an upload, on every run.
 - **home.html:** the home page, published as `index.html`. It lists the published indexes that are in the same `configs` folder
-  and go to the same destination.
+  and go to the same destination, with the `name` and `description` of each. After changing those two, `pipeline.py home`
+  is enough, as they do not need a new index.
 - **pdf-viewer.html:** the PDF viewer. It links each document to the place it came from, using the `source_url` of its index.
 - **how.html:** optional, and published as is. It is your own page, set with `how_page`.
 
@@ -305,7 +309,8 @@ link to the viewer as `archive=<item>/<file name>`. For links without it, the vi
 **While a PDF loads:** archive.org sends only whole files to other websites, so the viewer cannot show a page before the download is
 complete. Until then, it shows images of the pages, which archive.org has at `/download/<item>/page/n<page - 1>_w800.jpg`. `<img>`
 needs no permission from the other website. The number of pages is unknown at that time, so the viewer adds pages until an image
-does not exist. The real pages then replace the images at the same reading position. To turn this off, set
+does not exist. The real pages then replace the images at the same reading position. With a search text in the link, they do so
+only when the first match is known, so that the viewer goes straight to it. To turn the images off, set
 `SHOW_PAGE_IMAGES_WHILE_DOWNLOADING` to `false` in `site/pdf-viewer.html`.
 
 **Order:** the state is saved before any PDF is deleted. After an interruption, the next run deletes what is left over.

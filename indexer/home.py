@@ -27,7 +27,8 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
             continue
         home = home or cfg.home
         site = cfg.steps["index"]["site"]
-        indices.append({"page": cfg.page, "label": site["source_label"],
+        indices.append({"page": cfg.page, "label": site["name"] or site["source_label"],
+                        "description": site["description"],
                         "files_path": cfg.files_path, "index_path": cfg.index_path, "source_url": site["source_url"],
                         "file_count": state["files"], "searchable_count": state["pages"],
                         "last_change_date": state["date"]})

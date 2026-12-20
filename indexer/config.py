@@ -78,7 +78,8 @@ SITE_SCHEMA = {
     "title": (str, REQUIRED),
     "source_label": (str, REQUIRED),
     "source_url": (str, ""),
-    "links": (list, []),
+    "name": (str, ""),
+    "description": (str, ""),
     "search_elsewhere": (dict, {}),
 }
 
@@ -234,10 +235,6 @@ def _check_step(step, data) -> dict:
             raise ConfigError("steps.acquire: 'include' must be a list of file name patterns")
     if step == "index":
         site = _check(result["site"], SITE_SCHEMA, "steps.index.site")
-        site["links"] = [
-            _check(link, {"text": (str, REQUIRED), "url": (str, REQUIRED)}, "steps.index.site.links")
-            for link in site["links"]
-        ]
         if site["search_elsewhere"]:
             where = "steps.index.site.search_elsewhere"
             site["search_elsewhere"] = _check(site["search_elsewhere"], {"text": (str, REQUIRED), "url": (str, REQUIRED)}, where)

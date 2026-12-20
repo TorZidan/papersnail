@@ -34,33 +34,59 @@
         }
 
         #content {
-            max-width: 700px;
+            max-width: 850px;
             margin: 0 auto;
         }
 
-        .index-card {
+        table {
             background: #ffffff;
             border: 1px solid #dee2e6;
-            border-radius: 8px;
-            margin-bottom: 16px;
-            padding: 20px;
+            border-collapse: collapse;
+            width: 100%;
         }
 
-        .index-card a {
+        th, td {
+            border-bottom: 1px solid #dee2e6;
+            padding: 7px 12px;
+            text-align: left;
+            vertical-align: baseline;
+        }
+
+        th {
+            color: #6c757d;
+            font-size: 0.9rem;
+        }
+
+        td a {
             color: #1a0dab;
-            font-size: 1.2rem;
             font-weight: 600;
-            text-decoration: none;
             overflow-wrap: anywhere;
+            text-decoration: none;
         }
 
-        .index-card a:hover {
+        td a:hover {
             text-decoration: underline;
         }
 
-        .index-details {
+        .number {
+            text-align: right;
+        }
+
+        .number, .date {
             color: #6c757d;
             font-size: 0.95rem;
+            white-space: nowrap;
+        }
+
+        /* Narrow screens have no room for all columns */
+        @media (max-width: 600px) {
+            .date {
+                display: none;
+            }
+
+            th, td {
+                padding: 7px 6px;
+            }
         }
     </style>
 </head>
@@ -69,7 +95,12 @@
 
     <div id="content">
         <p>Choose a set of documents to search:</p>
-        <div id="indices"></div>
+        <table>
+            <thead>
+                <tr><th>Documents</th><th id="description-heading">About</th><th class="number">Files</th><th class="date">Last change</th></tr>
+            </thead>
+            <tbody id="indices"></tbody>
+        </table>
         <p id="how" hidden><a id="how-link">How it works</a></p>
     </div>
 
@@ -88,19 +119,22 @@
         document.getElementById('how-link').href = how_page;
         document.getElementById('how').hidden = !how_page;
 
+        const has_descriptions = indices.some(index => index.description);
+        document.getElementById('description-heading').hidden = !has_descriptions;
         for (const index of indices) {
-            const card = document.createElement('div');
-            card.className = 'index-card';
+            const row = document.getElementById('indices').insertRow();
             const link = document.createElement('a');
             link.href = index.page;
             link.textContent = index.label;
-            const details = document.createElement('div');
-            details.className = 'index-details';
-            details.textContent = `${index.file_count.toLocaleString('en-US')} files, `
-                + `${index.searchable_count.toLocaleString('en-US')} of them searchable. `
-                + `Last change: ${index.last_change_date}`;
-            card.append(link, details);
-            document.getElementById('indices').append(card);
+            row.insertCell().append(link);
+            if (has_descriptions) row.insertCell().textContent = index.description;
+            const files = row.insertCell();
+            files.className = 'number';
+            files.textContent = index.file_count.toLocaleString('en-US');
+            files.title = `${index.searchable_count.toLocaleString('en-US')} of them are searchable; the others have no text`;
+            const date = row.insertCell();
+            date.className = 'date';
+            date.textContent = index.last_change_date;
         }
     </script>
 </body>

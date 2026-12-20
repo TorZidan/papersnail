@@ -171,6 +171,20 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertEqual(self.command("home", self.configs)[0], 0)
         self.assertEqual(page.read_text(), text)
 
+    def test_names_and_descriptions_need_no_new_index(self):
+        self.command("run", self.configs / "one.yaml")
+        page = self.dir / "site/index.html"
+        self.assertIn('"label": "L", "description": ""', page.read_text())
+        path = self.configs / "one.yaml"
+        data = yaml.safe_load(path.read_text())
+        data["steps"]["index"]["site"].update(name="One", description="The <first>")
+        path.write_text(yaml.safe_dump(data))
+        code, out, err = self.command("run", path)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("[index] done", out + err)
+        self.assertEqual(self.command("home", self.configs)[0], 0)
+        self.assertIn('"label": "One", "description": "The \\u003cfirst>"', page.read_text())
+
     def test_shared_pages(self):
         self.defaults["home"] = {"title": "All <of> it", "how_page": "about.html"}
         self.write("defaults", self.defaults)

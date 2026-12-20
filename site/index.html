@@ -17,7 +17,6 @@
         const files_size_mb = @@FILES_SIZE_MB@@;
         const index_size_mb = @@INDEX_SIZE_MB@@;
         const last_change_date = @@LAST_CHANGE_DATE@@;
-        const other_indices = @@OTHER_INDICES@@; // A list of {text, url}.
         const search_elsewhere = @@SEARCH_ELSEWHERE@@; // {text, url} of another search, or null. "{query}" in the url stands for the search text.
 
         document.title = page_title;
@@ -365,7 +364,6 @@
         Files: <span id="file-count"></span>, with a total size of <span id="files-size"></span> MB<br>
         Index size: <span id="index-size"></span> MB<br>
         Last change: <span id="last-change-date"></span><br>
-        <span id="other-indices" hidden>Other indices available: </span>
         <div id="search-elsewhere" hidden>Alternatively, search <a id="search-elsewhere-link" target="_blank" rel="noopener noreferrer"></a></div>
         <div><a href="index.html">All indices</a><span id="how" hidden> | <a id="how-link">How it works</a></span></div>
     </div>
@@ -381,14 +379,6 @@
         document.getElementById('files-size').textContent = files_size_mb.toLocaleString('en-US');
         document.getElementById('index-size').textContent = index_size_mb.toLocaleString('en-US');
         document.getElementById('last-change-date').textContent = last_change_date;
-        const otherIndices = document.getElementById('other-indices');
-        other_indices.forEach((other, i) => {
-            const link = document.createElement('a');
-            link.href = other.url;
-            link.textContent = other.text;
-            otherIndices.append(i ? ', ' : '', link);
-        });
-        otherIndices.hidden = other_indices.length === 0;
 
         // The link to another search takes the current search text along.
         function updateSearchElsewhere(rawSearchTerm) {

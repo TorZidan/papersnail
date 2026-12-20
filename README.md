@@ -129,7 +129,8 @@ pipeline.py home FOLDER                   upload the pages shared by all indexes
 
 ## Adding an index
 
-Copy the file of another index in `configs/`, and change its `name`, `source`, `short_name`, `files_path` and `site` texts. The
+Copy the file of another index in `configs/`, and change its `name`, `source`, `path_prefix` (if any), `short_name`, `files_path`
+and `site` texts. The
 new index appears on the home page after it is published. Papersnail refuses to run an index that would overwrite
 the files of another one in the same folder.
 

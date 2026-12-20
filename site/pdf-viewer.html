@@ -1264,8 +1264,9 @@
         const isSamePosition = (a, b) => a[0] === b[0] && Math.abs(a[1] - b[1]) < 0.05;
 
         const downloadProgress = document.getElementById('download-progress');
+        let isPdfOpen = false;
         const showDownloadProgress = ({ loaded, total }) => {
-            if (pdfDoc) return; // PDF.js continues to load large files in the background
+            if (isPdfOpen) return; // PDF.js continues to load large files in the background
             const mb = bytes => (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0);
             downloadProgress.hidden = false;
             document.getElementById('download-progress-bar').style.width = (total ? Math.min(100, 100 * loaded / total) : 0) + '%';
@@ -1281,7 +1282,7 @@
 
         let stillIndexingTheText = true;
         let parsed_text_of_pdf_doc = [];
-        const build_parsed_text_of_pdf_doc = async () => {
+        const build_parsed_text_of_pdf_doc = async (pdfDoc) => {
             stillIndexingTheText = true;
             searchResultsList.innerHTML = '<li style="cursor: default;">Indexing the PDF document, please wait...</li>';
             parsed_text_of_pdf_doc = [];
@@ -1495,10 +1496,19 @@
             searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...</li>';
             document.body.style.cursor = 'wait';
             loadPdf().then(async (_pdfDoc) => {
-                pdfDoc = _pdfDoc;
-                const hasPreview = pagePreview.pageCount > 0, previewStart = pagePreview.startPosition;
-                pagePreview.stop();
+                isPdfOpen = true;
                 downloadProgress.hidden = true;
+                const hasPreview = pagePreview.pageCount > 0, previewStart = pagePreview.startPosition;
+                const goesToFirstMatch = searchQueryFromUrlParamsRaw.length > 0 && !pageNumUrlParam;
+                let textIsReady = null;
+                if (hasPreview && goesToFirstMatch) {
+                    // Keep showing the page images until the first match is known, and then go straight to it.
+                    // Without this, the real first page would appear for a moment.
+                    textIsReady = build_parsed_text_of_pdf_doc(_pdfDoc);
+                    await textIsReady.catch(() => {}); // If it fails, still show the document.
+                }
+                pdfDoc = _pdfDoc;
+                pagePreview.stop();
                 searchResultsList.innerHTML = '<li style="cursor: default;">Indexing the PDF document, please wait...</li>';
                 pageNumDisplayDiv.textContent = pdfDoc.numPages;
                 currentPageNum = Math.min(currentPageNum, pdfDoc.numPages);
@@ -1519,11 +1529,11 @@
                 // above only refreshes them when the page actually changed - so on load they would
                 // stay disabled forever. Initialize their enabled/disabled state explicitly.
                 updateToolbarState();
-                build_parsed_text_of_pdf_doc().then(() => {
+                (textIsReady || build_parsed_text_of_pdf_doc(pdfDoc)).then(() => {
                     if (searchQueryFromUrlParamsRaw.length > 0) {
                         // Do not take visitors who have started to read to another page.
                         const hasMoved = hasMovedInPreview || !isSamePosition(getReadingPosition(), position);
-                        searchDocumentForTerm(searchQueryFromUrlParamsRaw, !pageNumUrlParam && !hasMoved, exactPhraseCheckboxState);
+                        searchDocumentForTerm(searchQueryFromUrlParamsRaw, goesToFirstMatch && !hasMoved, exactPhraseCheckboxState);
                     } else {
                         searchResultsList.innerHTML = '<li style="cursor: default;">No search term.</li>';
                     }

@@ -26,6 +26,7 @@ import yaml
 from indexer import runner
 from indexer.config import check_conflicts, index_files, load_config
 from indexer.errors import ConfigError
+from indexer.steps import index as index_step
 from indexer.steps.base import Step
 
 REPO = Path(__file__).resolve().parents[1]
@@ -121,6 +122,44 @@ class PipelineTest(unittest.TestCase):
         for p, t in before.items():
             if p.name not in ("acquire.json", "lock"):
                 self.assertEqual(p.stat().st_mtime_ns, t, p)
+
+    def test_changed_pages_do_not_rebuild_the_index(self):
+        message = "only the pages are updated"
+        entry = self.root / "index/pagefind-entry.json"
+        self.assertNotIn(message, self.run_pipeline()[2])
+        built = entry.stat().st_mtime_ns
+        self.data["steps"]["index"]["site"]["title"] = "Another title"
+        self.write_config()
+        code, ran, text = self.run_pipeline()
+        self.assertEqual((code, ran), (0, ["index", "publish"]), text)
+        self.assertIn(message, text)
+        self.assertEqual(entry.stat().st_mtime_ns, built)
+        self.assertIn("Another title", (self.published / "index-apple.html").read_text())
+        self.assert_published()
+        self.assertEqual(self.run_pipeline()[1], [])
+
+        # A changed template
+        site = self.dir / "templates"
+        shutil.copytree(index_step.SITE, site)
+        with open(site / "index.html", "a") as f:
+            f.write("<!-- changed -->")
+        with mock.patch.object(index_step, "SITE", site):
+            self.assertIn(message, self.run_pipeline()[2])
+            self.assertIn("<!-- changed -->", (self.published / "index-apple.html").read_text())
+            self.assertEqual(entry.stat().st_mtime_ns, built)
+
+            # These do need a new index: a missing one, and other text.
+            entry.unlink()
+            code, _, text = self.run_pipeline()
+            self.assertEqual(code, 0, text)
+            self.assertNotIn(message, text)
+            make_pdf(self.source / "a.pdf", "completely different " * 10)
+            built = entry.stat().st_mtime_ns
+            code, _, text = self.run_pipeline()
+            self.assertEqual(code, 0, text)
+            self.assertNotIn(message, text)
+            self.assertNotEqual(entry.stat().st_mtime_ns, built)
+            self.assert_published()
 
     def test_quiet_run_prints_nothing(self):
         self.assertEqual(self.run_pipeline("--quiet"), (0, [], ""))
