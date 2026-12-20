@@ -79,6 +79,7 @@ SITE_SCHEMA = {
     "source_label": (str, REQUIRED),
     "source_url": (str, ""),
     "links": (list, []),
+    "search_elsewhere": (dict, {}),
 }
 
 HOME_SCHEMA = {
@@ -237,6 +238,11 @@ def _check_step(step, data) -> dict:
             _check(link, {"text": (str, REQUIRED), "url": (str, REQUIRED)}, "steps.index.site.links")
             for link in site["links"]
         ]
+        if site["search_elsewhere"]:
+            where = "steps.index.site.search_elsewhere"
+            site["search_elsewhere"] = _check(site["search_elsewhere"], {"text": (str, REQUIRED), "url": (str, REQUIRED)}, where)
+            if "{query}" not in site["search_elsewhere"]["url"]:
+                raise ConfigError(f"{where}: 'url' must contain {{query}}")
         result["site"] = site
     return result
 

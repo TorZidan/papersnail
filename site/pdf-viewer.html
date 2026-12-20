@@ -220,6 +220,30 @@
 
         .pdf-canvas { display: block; }
 
+        /* Image of a page from archive.org, shown until the page itself is drawn over it. */
+        .page-image {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .pdf-canvas, .textLayer { z-index: 1; }
+        .pdf-canvas { position: relative; }
+
+        /* Thin bar above the pages while the PDF file is being downloaded */
+        #download-progress {
+            height: 4px;
+            flex: none;
+            background-color: #444;
+        }
+
+        #download-progress-bar {
+            height: 100%;
+            width: 0;
+            background-color: #4CAF50;
+        }
+
         .textLayer {
             position: absolute;
             left: 0;
@@ -354,6 +378,7 @@
                     <button id="filename-header-close">X</button>
                 </div>
             </div>
+            <div id="download-progress" hidden><div id="download-progress-bar"></div></div>
             <div id="viewer-container">
                 <div id="pages-wrapper"></div>
             </div>
@@ -386,6 +411,11 @@
 
         // Set to false to make page-to-page navigation instant (no smooth-scroll animation)
         const SMOOTH_PAGE_TRANSITIONS = false;
+
+        // While a PDF file is being downloaded from archive.org, show images of its pages, which archive.org has ready.
+        // They load much faster than the file. Set to false to show only the progress of the download.
+        const SHOW_PAGE_IMAGES_WHILE_DOWNLOADING = true;
+        const PAGE_IMAGE_WIDTH = 800; // Approximate width in pixels to ask for. Larger images are sharper, but slower.
 
         const cleanupSearchQuery = (s) => s.trim().replace(/[-.&]/g, ' ').replace(/[\p{P}\p{S}]/gu, '');
 
@@ -509,10 +539,14 @@
 
         const getPageScale = (page) => {
             const viewport = page.getViewport({ scale: 1 });
+            return getFitScale(viewport.width, viewport.height);
+        };
+
+        const getFitScale = (width, height) => {
             const availableWidth = viewerContainer.clientWidth - 2 * VIEWER_PADDING;
             const availableHeight = viewerContainer.clientHeight - 2 * VIEWER_PADDING;
-            const widthScale = availableWidth / viewport.width;
-            const heightScale = availableHeight / viewport.height;
+            const widthScale = availableWidth / width;
+            const heightScale = availableHeight / height;
             if (PAGE_FIT_MODE === 'fit-height') return heightScale;
             if (PAGE_FIT_MODE === 'fit-both') return Math.min(widthScale, heightScale);
             return widthScale; // 'fit-width' (default)
@@ -572,6 +606,7 @@
                     renderedPages.add(pageNum);
                     const placeholder = pageDiv.querySelector('.page-placeholder');
                     if (placeholder) placeholder.style.display = 'none';
+                    pageDiv.querySelector('.page-image')?.remove();
 
                     const textContent = await page.getTextContent();
                     const textDivs = [];
@@ -715,7 +750,7 @@
         };
 
         const goToPage = (pageNum, scrollToFirstMatch = false) => {
-            if (!pdfDoc || pageNum < 1 || pageNum > pdfDoc.numPages) return;
+            if (pageNum < 1 || pageNum > getPageCount()) return;
             currentPageNum = pageNum;
             updateToolbarState();
             pendingMatchScrollPage = scrollToFirstMatch ? pageNum : -1;
@@ -764,7 +799,7 @@
         const showPrevPage = () => goToPage(currentPageNum - 1);
         const showNextPage = () => goToPage(currentPageNum + 1);
         const showFrstPage = () => goToPage(1);
-        const showLastPage = () => goToPage(pdfDoc.numPages);
+        const showLastPage = () => goToPage(getPageCount());
 
         const showPrevSearchResult = () => {
             if (currentPageNum == firstSearchResultPageNum) return false;
@@ -813,7 +848,7 @@
             const toggleBtn = document.getElementById('toggle-sidebar');
             sidebar.classList.toggle('collapsed');
             toggleBtn.textContent = sidebar.classList.contains('collapsed') ? 'Show Search Results' : '❮ Hide';
-            setTimeout(() => { if (pdfDoc) rebuildAllPages(); }, 350);
+            setTimeout(relayoutPages, 350);
         });
 
         document.getElementById('exact-phrase-checkbox').addEventListener('change', (e) => {
@@ -824,9 +859,8 @@
 
         let resizeDebounceTimer = null;
         window.addEventListener('resize', () => {
-            if (!pdfDoc) return;
             clearTimeout(resizeDebounceTimer);
-            resizeDebounceTimer = setTimeout(() => rebuildAllPages(), 250);
+            resizeDebounceTimer = setTimeout(relayoutPages, 250);
         });
 
         window.addEventListener('keydown', (e) => {
@@ -1030,7 +1064,7 @@
             if (PAGE_FIT_MODE === mode) return;
             PAGE_FIT_MODE = mode;
             Object.entries(fitModeButtons).forEach(([m, btn]) => btn.classList.toggle('active', m === mode));
-            if (pdfDoc) rebuildAllPages(); // re-size all pages for the new fit mode (stays on the current page)
+            relayoutPages(); // re-size all pages for the new fit mode (stays on the current page)
         };
 
         Object.entries(fitModeButtons).forEach(([mode, btn]) => {
@@ -1105,9 +1139,146 @@
 
         document.getElementById('filename-header-close').addEventListener('click', () => {
             document.getElementById('filename-header').style.display = 'none';
-            if (pdfDoc) rebuildAllPages();
+            relayoutPages();
         });
         
+        let currentBuildId = 0;
+        const getPageCount = () => pdfDoc ? pdfDoc.numPages : pagePreview.pageCount;
+
+        /**
+         * Shows images of the pages from archive.org while the PDF file is being downloaded. The number of pages
+         * is not known yet, so more are added as the visitor scrolls, until an image does not exist.
+         * Uses the same page divs as the real pages, so that scrolling and the buttons work the same way.
+         */
+        const pagePreview = {
+            item: null,        // at archive.org, or null if there is no preview
+            pageCount: 0,      // number of pages so far
+            isComplete: false, // whether the last page has been found
+            ratio: 11 / 8.5,   // height / width of pages whose image has not been loaded yet
+            images: new Map(), // pageNum -> loaded image
+            observer: null,
+            startPage: 1,
+
+            start(item) {
+                if (!SHOW_PAGE_IMAGES_WHILE_DOWNLOADING) return;
+                this.item = item;
+                this.startPage = currentPageNum;
+                this.observer = new IntersectionObserver(entries => entries.forEach(entry => {
+                    if (!entry.isIntersecting) return;
+                    this.observer.unobserve(entry.target);
+                    this.load(parseInt(entry.target.dataset.pageNumber, 10));
+                }), { root: viewerContainer, rootMargin: '300px 0px' });
+                this.addPages(currentPageNum + 3);
+                scrollToPage(currentPageNum, false);
+                this.startPosition = getReadingPosition();
+                updateToolbarState();
+            },
+
+            // Forgets the preview, but leaves its pages in place, to be replaced by the real ones.
+            stop() {
+                this.item = null;
+                if (this.observer) this.observer.disconnect();
+            },
+
+            // Removes everything, such as when archive.org has no images of this document.
+            cancel() {
+                this.stop();
+                this.images.clear();
+                this.pageCount = 0;
+                pageDivs.clear();
+                pageDivsArray = [];
+                pagesWrapper.replaceChildren();
+            },
+
+            addPages(count) {
+                while (!this.isComplete && this.pageCount < count) {
+                    const pageDiv = document.createElement('div');
+                    pageDiv.className = 'pdf-page';
+                    pageDiv.dataset.pageNumber = ++this.pageCount;
+                    const placeholder = document.createElement('div');
+                    placeholder.className = 'page-placeholder';
+                    placeholder.textContent = this.pageCount;
+                    pageDiv.appendChild(placeholder);
+                    this.setSize(pageDiv, this.ratio);
+                    pageDivs.set(this.pageCount, pageDiv);
+                    pageDivsArray.push(pageDiv);
+                    pagesWrapper.appendChild(pageDiv);
+                    this.observer.observe(pageDiv);
+                }
+            },
+
+            setSize(pageDiv, ratio) {
+                const scale = getFitScale(1, ratio);
+                pageDiv.style.width = scale + 'px';
+                pageDiv.style.height = scale * ratio + 'px';
+            },
+
+            resize() {
+                if (!this.item) return;
+                const keepPageNum = currentPageNum;
+                pageDivs.forEach((pageDiv, pageNum) => this.setSize(pageDiv, this.images.get(pageNum)?.dataset.ratio || this.ratio));
+                scrollToPage(keepPageNum, false);
+            },
+
+            load(pageNum) {
+                const item = this.item, image = new Image();
+                image.className = 'page-image';
+                image.onload = () => {
+                    if (item !== this.item) return;
+                    const pageDiv = pageDivs.get(pageNum);
+                    image.dataset.ratio = image.naturalHeight / image.naturalWidth;
+                    if (this.images.size === 0) {
+                        this.ratio = image.dataset.ratio; // most documents have pages of one size
+                        this.images.set(pageNum, image);
+                        this.resize();
+                    }
+                    this.images.set(pageNum, image);
+                    this.setSize(pageDiv, image.dataset.ratio);
+                    pageDiv.prepend(image);
+                    pageDiv.querySelector('.page-placeholder').style.display = 'none';
+                    this.addPages(pageNum + 4);
+                    updateToolbarState();
+                };
+                image.onerror = () => {
+                    if (item !== this.item) return;
+                    if (pageNum === this.startPage) { this.cancel(); return; }
+                    // Behind the last page.
+                    this.isComplete = true;
+                    while (this.pageCount >= pageNum) {
+                        pageDivs.delete(this.pageCount--);
+                        pageDivsArray.pop().remove();
+                    }
+                    updateCurrentPageFromScroll();
+                    updateToolbarState();
+                };
+                if (pageNum === this.startPage) image.fetchPriority = 'high'; // it competes with the PDF file
+                image.src = `https://archive.org/download/${item}/page/n${pageNum - 1}_w${PAGE_IMAGE_WIDTH}.jpg`;
+            },
+        };
+
+        // Where the visitor is, as [page number, scrolled part of that page].
+        const getReadingPosition = () => {
+            const pageDiv = pageDivs.get(currentPageNum);
+            return [currentPageNum, pageDiv ? (viewerContainer.scrollTop - pageDiv.offsetTop) / pageDiv.offsetHeight : 0];
+        };
+        const isSamePosition = (a, b) => a[0] === b[0] && Math.abs(a[1] - b[1]) < 0.05;
+
+        const downloadProgress = document.getElementById('download-progress');
+        const showDownloadProgress = ({ loaded, total }) => {
+            if (pdfDoc) return; // PDF.js continues to load large files in the background
+            const mb = bytes => (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0);
+            downloadProgress.hidden = false;
+            document.getElementById('download-progress-bar').style.width = (total ? Math.min(100, 100 * loaded / total) : 0) + '%';
+            searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...<br>'
+                + mb(loaded) + (total ? ' of ' + mb(total) : '') + ' MB</li>';
+        };
+
+        const openPdf = (url) => {
+            const task = pdfjsLib.getDocument(url);
+            task.onProgress = showDownloadProgress;
+            return task.promise;
+        };
+
         let stillIndexingTheText = true;
         let parsed_text_of_pdf_doc = [];
         const build_parsed_text_of_pdf_doc = async () => {
@@ -1148,19 +1319,13 @@
          * is correct before any page content is rendered; the actual content is filled
          * in lazily by renderPage() once a page scrolls near the viewport. All page
          * state maps are cleared and repopulated, so any previously rendered content
-         * is discarded. Yields to the event loop every 100 pages to keep the UI
+         * is discarded. The new pages replace the old ones all at once. Returns false if it
+         * was overtaken by a newer call. Yields to the event loop every 100 pages to keep the UI
          * responsive for large documents.
          */
-        const buildPagePlaceholders = async () => {
-            pagesWrapper.innerHTML = '';
-            pageDivs.clear();
-            pageCanvases.clear();
-            pageTextLayers.clear();
-            pageTextDivs.clear();
-            pageItemToSpan.clear();
-            pageScales.clear();
-            renderedPages.clear();
-            pageDivsArray = [];
+        const buildPagePlaceholders = async (beforeSwap = () => {}) => {
+            const buildId = ++currentBuildId;
+            const newPages = []; // The old pages stay visible until all new ones are ready.
 
             for (let i = 1; i <= pdfDoc.numPages; i++) {
                 const page = await pdfDoc.getPage(i);
@@ -1188,16 +1353,29 @@
                 pageDiv.appendChild(canvas);
                 pageDiv.appendChild(textLayerDiv);
                 pageDiv.appendChild(placeholder);
-                pagesWrapper.appendChild(pageDiv);
-
-                pageDivs.set(i, pageDiv);
-                pageCanvases.set(i, canvas);
-                pageTextLayers.set(i, textLayerDiv);
-                pageScales.set(i, scale);
-                pageDivsArray.push(pageDiv);
+                newPages.push({ pageDiv, canvas, textLayerDiv, scale });
 
                 if (i % 100 === 0) await new Promise(r => setTimeout(r, 0)); // keep the UI responsive
+                if (buildId !== currentBuildId) return false; // a newer layout has been requested meanwhile
             }
+
+            beforeSwap();
+            [pageDivs, pageCanvases, pageTextLayers, pageTextDivs, pageItemToSpan, pageScales, renderedPages].forEach(x => x.clear());
+            pageDivsArray = [];
+            newPages.forEach(({ pageDiv, canvas, textLayerDiv, scale }, index) => {
+                const pageNum = index + 1;
+                // Keep the image of the page until the page is drawn, so that it does not flicker.
+                const image = pagePreview.images.get(pageNum);
+                if (image) pageDiv.prepend(image);
+                pageDivs.set(pageNum, pageDiv);
+                pageCanvases.set(pageNum, canvas);
+                pageTextLayers.set(pageNum, textLayerDiv);
+                pageScales.set(pageNum, scale);
+                pageDivsArray.push(pageDiv);
+            });
+            pagePreview.images.clear();
+            pagesWrapper.replaceChildren(...pageDivsArray);
+            return true;
         };
 
         /**
@@ -1234,11 +1412,13 @@
                 if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
             });
             pageRenderTasks.clear();
-            await buildPagePlaceholders();
+            if (!await buildPagePlaceholders()) return;
             setupPagesIntersectionObserver();
             scrollToPage(keepPageNum, false); // restore the view on the same page (e.g. after toggling the sidebar or resizing the window)
             updateCurrentPageFromScroll();
         };
+
+        const relayoutPages = () => { if (pdfDoc) rebuildAllPages(); else pagePreview.resize(); };
 
         const updateCurrentPageFromScroll = () => {
             if (pageDivsArray.length === 0) return;
@@ -1264,8 +1444,8 @@
             document.getElementById('page-num').textContent = currentPageNum;
             document.getElementById('prev-page').disabled = currentPageNum <= 1;
             document.getElementById('frst-page').disabled = currentPageNum <= 1;
-            document.getElementById('next-page').disabled = currentPageNum >= pdfDoc.numPages;
-            document.getElementById('last-page').disabled = currentPageNum >= pdfDoc.numPages;
+            document.getElementById('next-page').disabled = currentPageNum >= getPageCount();
+            document.getElementById('last-page').disabled = !pdfDoc || currentPageNum >= getPageCount();
             document.getElementById('prev-search-result').disabled = (firstSearchResultPageNum === -1 || currentPageNum == firstSearchResultPageNum);
             document.getElementById('next-search-result').disabled = (lastSearchResultPageNum === -1 || currentPageNum == lastSearchResultPageNum);
             updateUrlParam('page', currentPageNum);
@@ -1279,7 +1459,14 @@
             const [item, name = decodeURIComponent(pdfDocUrl).split('/').pop()] = location.split('/');
             if (!/^[A-Za-z0-9._-]+$/.test(item)) throw new Error('Invalid location: ' + location);
             const path = item + '/' + encodeURIComponent(name);
-            const pdf = await pdfjsLib.getDocument('https://archive.org/cors/' + path).promise;
+            pagePreview.start(item);
+            let pdf;
+            try {
+                pdf = await openPdf('https://archive.org/cors/' + path);
+            } catch (err) {
+                pagePreview.cancel();
+                throw err;
+            }
             downloadUrl = 'https://archive.org/download/' + path;
             return pdf;
         };
@@ -1293,7 +1480,7 @@
                 }
             }
             try {
-                return await pdfjsLib.getDocument(pdfDocUrl).promise;
+                return await openPdf(pdfDocUrl);
             } catch (err) {
                 // Links that do not say where the file is, such as old ones: look it up.
                 const response = !location && source && await fetch(source.index_path + '/locations.json');
@@ -1309,25 +1496,42 @@
             document.body.style.cursor = 'wait';
             loadPdf().then(async (_pdfDoc) => {
                 pdfDoc = _pdfDoc;
+                const hasPreview = pagePreview.pageCount > 0, previewStart = pagePreview.startPosition;
+                pagePreview.stop();
+                downloadProgress.hidden = true;
+                searchResultsList.innerHTML = '<li style="cursor: default;">Indexing the PDF document, please wait...</li>';
                 pageNumDisplayDiv.textContent = pdfDoc.numPages;
-                await buildPagePlaceholders();
+                currentPageNum = Math.min(currentPageNum, pdfDoc.numPages);
+                let before = getReadingPosition();
+                while (!await buildPagePlaceholders(() => { before = getReadingPosition(); })) {} // again if resized meanwhile
                 setupPagesIntersectionObserver();
                 document.body.style.cursor = 'default';
-                scrollToPage(currentPageNum, false); // jump to the page from the URL param (or page 1)
+                const hasMovedInPreview = hasPreview && !isSamePosition(before, previewStart);
+                if (hasMovedInPreview) {
+                    const pageDiv = pageDivs.get(Math.min(before[0], pdfDoc.numPages));
+                    viewerContainer.scrollTop = pageDiv.offsetTop + before[1] * pageDiv.offsetHeight;
+                } else {
+                    scrollToPage(currentPageNum, false); // jump to the page from the URL param (or page 1)
+                }
                 updateCurrentPageFromScroll();
+                const position = getReadingPosition();
                 // The nav buttons start out disabled in the HTML, and updateCurrentPageFromScroll()
                 // above only refreshes them when the page actually changed - so on load they would
                 // stay disabled forever. Initialize their enabled/disabled state explicitly.
                 updateToolbarState();
                 build_parsed_text_of_pdf_doc().then(() => {
                     if (searchQueryFromUrlParamsRaw.length > 0) {
-                        searchDocumentForTerm(searchQueryFromUrlParamsRaw, !pageNumUrlParam, exactPhraseCheckboxState);
+                        // Do not take visitors who have started to read to another page.
+                        const hasMoved = hasMovedInPreview || !isSamePosition(getReadingPosition(), position);
+                        searchDocumentForTerm(searchQueryFromUrlParamsRaw, !pageNumUrlParam && !hasMoved, exactPhraseCheckboxState);
                     } else {
                         searchResultsList.innerHTML = '<li style="cursor: default;">No search term.</li>';
                     }
                 });
             }).catch(err => {
                 document.body.style.cursor = 'default';
+                downloadProgress.hidden = true;
+                searchResultsList.innerHTML = '';
                 pagesWrapper.innerHTML = `<div style="color:white;padding:20px;">Error: ${err.message}</div>`;
             });
         }

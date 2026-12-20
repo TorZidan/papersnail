@@ -41,6 +41,9 @@ steps:
     site:
       title: Search of Bitsavers PDF Documents
       links: []               # other indexes to link to, as {text: ..., url: ...}
+      search_elsewhere:       # optional: shown as "Alternatively, search ..."; {query} is the search text
+        text: all of Bitsavers at archive.org
+        url: https://archive.org/details/bitsavers?sin=TXT&query={query}
 
   publish:
     type: rclone

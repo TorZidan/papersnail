@@ -112,6 +112,7 @@ class Index(Step):
             "INDEX_SIZE_MB": round(sum(size for size, _ in scan(self.cfg.index).values()) / 1048576),
             "LAST_CHANGE_DATE": date,
             "OTHER_INDICES": site["links"],
+            "SEARCH_ELSEWHERE": site["search_elsewhere"] or None,
             "HOW_PAGE": "how.html" if self.cfg.home["how_page"] else "",
         }
         write_if_changed(self.cfg.output / self.cfg.page, fill_template(SITE / "index.html", values))

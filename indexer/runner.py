@@ -242,6 +242,8 @@ def _status(cfg, list_files) -> int:
     log = logging.getLogger("pipeline.status")
     ctx = Context(cfg, log)
     print(f"{cfg.name}  ({cfg.root})")
+    if _is_running(cfg):
+        print("  A RUN IS IN PROGRESS. What follows is the state so far.")
     for name in STEP_NAMES:
         if name == "locate" and cfg.steps[name]["type"] == "none":
             continue
@@ -251,7 +253,9 @@ def _status(cfg, list_files) -> int:
             pending = "always asks the source" if name == "acquire" else step.pending() or "up to date"
         except (StepError, OSError) as e:
             pending = f"error: {e}"
-        print(f"  {name:<8} last done: {last:<20} {pending}")
+        # "extract" also saves its state while it works, so its time alone does not mean that it has finished.
+        label = "last done" if name != "extract" or pending == "up to date" else "NOT DONE, saved"
+        print(f"  {name:<8} {label}: {last:<20} {pending}")
     files = ctx.store.load("extract").get("files", {})
     failed = {n: r["error"] for n, r in files.items() if "error" in r}
     few = sorted(n for n, r in files.items() if r.get("chars", FEW_CHARS) < FEW_CHARS)
@@ -266,6 +270,17 @@ def _status(cfg, list_files) -> int:
         for name in few:
             print(_printable(f"    no text: {name}"))
     return OK
+
+
+def _is_running(cfg) -> bool:
+    try:
+        with open(cfg.state / "lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def _printable(text):

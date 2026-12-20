@@ -113,6 +113,7 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("@@", page)
         self.assertIn('const page_title = "T \\u003c1>";', page)
         self.assertIn("const file_count = 4;", page)
+        self.assertIn("const search_elsewhere = null;", page)
 
         before = {p: p.stat().st_mtime_ns for p in self.root.rglob("*") if p.is_file() and "logs" not in p.parts}
         code, ran, _ = self.run_pipeline()
@@ -264,6 +265,26 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("should be a link", text)
         self.assertTrue((self.root / "output/index/apple/mine").exists())
 
+    def test_replaced_index_files_do_not_count_as_deletions(self):
+        self.data["steps"]["publish"]["max_delete"] = 0
+        self.write_config()
+        self.assertEqual(self.run_pipeline()[0], 0)
+        index = self.published / "index/apple"
+        before = {p.name for p in index.rglob("*.pf_*")}
+        for name in self.names[:3]:
+            make_pdf(self.source / name, f"other text in {name} " * 10)
+        code, _, text = self.run_pipeline()
+        self.assertEqual(code, 0, text)
+        self.assertGreater(len(before - {p.name for p in index.rglob("*.pf_*")}), 2)
+        self.assert_published()
+        # Anything else in the folder of the index does count.
+        (index / "other").write_text("someone else's")
+        make_pdf(self.source / "a.pdf", "changed again " * 10)
+        code, _, text = self.run_pipeline()
+        self.assertEqual(code, 1)
+        self.assertIn("would delete 1", text)
+        self.assertTrue((index / "other").exists())
+
     def test_publish_deletion_limit(self):
         self.data["steps"]["publish"]["max_delete"] = 1
         self.write_config()
@@ -334,6 +355,15 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(runner.main(["status", str(self.config), "--files"]), 0)
         self.assertIn("no text: sub/blank.pdf", out.getvalue())
         self.assertIn("up to date", out.getvalue())
+        self.assertNotIn("IN PROGRESS", out.getvalue())
+        self.assertNotIn("NOT DONE", out.getvalue())
+
+        (self.root / "text/a.pdf.html").unlink()
+        with open(self.root / ".state/lock") as lock, contextlib.redirect_stdout(out):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            runner.main(["status", str(self.config)])
+        self.assertIn("IN PROGRESS", out.getvalue())
+        self.assertIn("NOT DONE", out.getvalue())
 
 
 class ConfigTest(unittest.TestCase):
@@ -372,6 +402,8 @@ class ConfigTest(unittest.TestCase):
                        lambda d: d["steps"]["index"].update(files_path="pdf"),
                        lambda d: d["steps"]["index"].update(short_name="a/b"),
                        lambda d: d["steps"]["index"].update(short_name=""),
+                       lambda d: d["steps"]["index"]["site"]["search_elsewhere"].update(url="https://example.org"),
+                       lambda d: d["steps"]["index"]["site"]["search_elsewhere"].pop("text"),
                        lambda d: d.update(root="relative"),
                        lambda d: d.update(name="..")):
             with self.assertRaises(ConfigError):

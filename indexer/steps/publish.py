@@ -9,6 +9,8 @@ from ..state import digest, scan
 from .base import Step
 
 ENTRY = "pagefind-entry.json"
+# The names of these come from their contents, so a rebuilt index can replace nearly all of them.
+GENERATED = (".pf_index", ".pf_fragment", ".pf_meta", ".pf_filter")
 CHECKERS = 32  # Files compared at the same time. Each one takes a request to the server.
 
 
@@ -67,7 +69,7 @@ class Publish(Step):
         # Now delete what is gone.
         if self.settings["delete_old_files"]:
             self._transfer("4/4 clean up", n_files, "sync", *files, "--fast-list", *limit)
-        self._transfer("4/4 clean up", n_index, "sync", *index, "--fast-list", "--checksum", *limit)
+        self._transfer("4/4 clean up", n_index, "sync", *index, "--fast-list", "--checksum")
         self.save_state(signature=signature, destination=self.settings["destination"])
         self.log.info("Published %d files to %s, search page: %s", len(local), self.settings["destination"],
                       self.cfg.page)
@@ -100,7 +102,9 @@ class Publish(Step):
                                    self._pair(folder)[1]], ok=(0, 3))
             if result.returncode == 0:
                 remote.update(f"{folder}/{name}" for name in result.stdout.splitlines())
-        extra, limit = len(remote - set(local)), self.settings["max_delete"]
+        gone = [name for name in remote - set(local)
+                if not (name.startswith(self.cfg.index_path + "/") and name.endswith(GENERATED))]
+        extra, limit = len(gone), self.settings["max_delete"]
         if extra > limit:
             raise StepError(f"Publishing would delete {extra} files, more than max_delete ({limit}). "
                             f"Nothing was uploaded. If this is right, raise max_delete.")

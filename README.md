@@ -36,8 +36,8 @@ version offers the same options, but has not been tested with Papersnail.
 [releases page](https://github.com/TorZidan/pagefind/releases), and put the program in a folder of your `PATH`:
 
 ```bash
-tar xzf pagefind-papersnail-1-linux-x86_64.tar.gz
-install -D pagefind-papersnail-1/pagefind ~/.local/bin/pagefind
+tar xzf pagefind-papersnail-2-linux-x86_64.tar.gz
+install -D pagefind-papersnail-2/pagefind ~/.local/bin/pagefind
 ```
 
 **Or build it yourself:** this needs [Rust](https://rustup.rs), Node.js, Python and [just](https://just.systems).

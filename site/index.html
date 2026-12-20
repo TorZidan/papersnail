@@ -18,6 +18,7 @@
         const index_size_mb = @@INDEX_SIZE_MB@@;
         const last_change_date = @@LAST_CHANGE_DATE@@;
         const other_indices = @@OTHER_INDICES@@; // A list of {text, url}.
+        const search_elsewhere = @@SEARCH_ELSEWHERE@@; // {text, url} of another search, or null. "{query}" in the url stands for the search text.
 
         document.title = page_title;
 
@@ -216,6 +217,7 @@
                 },
                 // Overwrite the default search behavior to force exact text matching when the "exact phrase" checkbox is checked.
                 processTerm: function (rawSearchTerm) {
+                    updateSearchElsewhere(rawSearchTerm || '');
                     if (!rawSearchTerm) {
                         return '';
                     }
@@ -331,6 +333,7 @@
                 // Focus on the search input when the clear button is clicked, so the text cursor will appear in it.
                 searchForm.addEventListener("click", (e) => {
                     if (e.target.classList.contains("pagefind-ui__search-clear")) {
+                        updateSearchElsewhere(''); // Pagefind does not call processTerm in this case.
                         const searchInput = searchForm.querySelector(".pagefind-ui__search-input");
                         if (searchInput) {
                             searchInput.focus();
@@ -363,6 +366,7 @@
         Index size: <span id="index-size"></span> MB<br>
         Last change: <span id="last-change-date"></span><br>
         <span id="other-indices" hidden>Other indices available: </span>
+        <div id="search-elsewhere" hidden>Alternatively, search <a id="search-elsewhere-link" target="_blank" rel="noopener noreferrer"></a></div>
         <div><a href="index.html">All indices</a><span id="how" hidden> | <a id="how-link">How it works</a></span></div>
     </div>
 
@@ -385,6 +389,20 @@
             otherIndices.append(i ? ', ' : '', link);
         });
         otherIndices.hidden = other_indices.length === 0;
+
+        // The link to another search takes the current search text along.
+        function updateSearchElsewhere(rawSearchTerm) {
+            if (!search_elsewhere) return;
+            let term = rawSearchTerm.replace(/[\u200B'"]/g, '').trim();
+            const exactPhraseCheckbox = document.getElementById('exact-phrase-checkbox');
+            if (term && exactPhraseCheckbox && exactPhraseCheckbox.checked) term = `"${term}"`;
+            document.getElementById('search-elsewhere-link').href = search_elsewhere.url.replace('{query}', () => encodeURIComponent(term));
+        }
+        if (search_elsewhere) {
+            document.getElementById('search-elsewhere-link').textContent = search_elsewhere.text;
+            document.getElementById('search-elsewhere').hidden = false;
+            updateSearchElsewhere(new URLSearchParams(window.location.search).get('query') || '');
+        }
     </script>
 </body>
 </html>
