@@ -327,12 +327,17 @@ pipeline.py run CONFIG --retry-failed     retry files whose extraction failed
 pipeline.py run CONFIG --dry-run          show what would be done
 pipeline.py run-all FOLDER                run every index in the folder, one after another
 pipeline.py home FOLDER                   upload the pages shared by all indexes, such as after editing them
+pipeline.py serve-local FOLDER            show all indexes in your browser, without publishing anything
 pipeline.py show CONFIG                   print the settings, combined with the defaults
 pipeline.py status CONFIG                 last run, pending work, failed files, files without text
 ```
 
 `run-all` accepts `--until`, `--retry-failed`, `--dry-run` and `--quiet`. If an index fails, the others still run, and a
 summary is printed at the end.
+
+`serve-local` is a small web server for this computer, on port 8080 unless `--port` says otherwise. It shows all indexes that
+have been built, published or not, as one website. It copies nothing: the files come from `output/` of each index, and the
+shared pages are made on request. `--bind 0.0.0.0` makes it available to other computers in the network.
 
 Cron example, daily at 03:15, for all indexes:
 

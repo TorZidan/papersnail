@@ -71,10 +71,10 @@ just build        # the result is target/release/pagefind
    python pipeline.py run configs/bitsavers-pdf-apple.yaml --until index
    ```
 
-5. Try it in your browser at <http://localhost:8000/index-apple.html>. The links to the home page work only once it is published.
+5. Try it in your browser at <http://localhost:8080/>. Press Ctrl+C to stop.
 
    ```bash
-   python -m http.server 8000 --bind 127.0.0.1 -d ~/indices/bitsavers-pdf-apple/output
+   python pipeline.py serve-local configs
    ```
 
 6. Publish it:
@@ -119,6 +119,7 @@ pipeline.py run-all FOLDER                run every index in the folder, one aft
 pipeline.py status CONFIG                 last run, pending work, failed files
 pipeline.py show CONFIG                   print the settings, combined with the defaults
 pipeline.py home FOLDER                   upload the pages shared by all indexes
+pipeline.py serve-local FOLDER            show all indexes in your browser, without publishing anything
 ```
 
 `pipeline.py run --help` lists the other options. To update everything daily from cron, with mail only if there is a problem:

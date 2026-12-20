@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from . import home
+from . import home, serve
 from .config import STEP_NAMES, check_conflicts, index_files, load_config
 from .errors import ConfigError, StepError
 from .progress import ConsoleHandler, Progress
@@ -41,6 +41,8 @@ def main(argv=None) -> int:
         return _run_all(args)
     if args.action == "home":
         return _home(args)
+    if args.action == "serve-local":
+        return _serve_local(args)
     try:
         cfg = load_config(args.config)
         if args.action == "run":
@@ -73,6 +75,23 @@ def _home(args) -> int:
     except (ConfigError, StepError, OSError, subprocess.CalledProcessError) as e:
         print(f"Cannot update the home page: {e}", file=sys.stderr)
         return FAILED
+    return OK
+
+
+def _serve_local(args) -> int:
+    """Shows all indexes in the browser of this computer, without publishing anything."""
+    try:
+        server = serve.make_server(args.folder, args.bind, args.port)
+    except (ConfigError, StepError, OSError, OverflowError) as e:
+        print(f"Cannot start the web server on port {args.port}: {e}", file=sys.stderr)
+        return FAILED
+    host = "localhost" if args.bind in ("127.0.0.1", "0.0.0.0") else args.bind
+    print(f"Open http://{host}:{server.server_port}/ in your browser. Press Ctrl+C to stop.", flush=True)
+    with server:
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print()
     return OK
 
 
@@ -140,6 +159,11 @@ def _parse(argv):
     home_page = actions.add_parser("home", help="upload the pages shared by all indexes, such as after editing them")
     home_page.add_argument("folder")
     home_page.add_argument("--preview", metavar="DIR", help="write it to a local folder instead")
+    local = actions.add_parser("serve-local", help="show all indexes in your browser, without publishing anything")
+    local.add_argument("folder")
+    local.add_argument("--port", type=int, default=8080)
+    local.add_argument("--bind", metavar="ADDRESS", default="127.0.0.1",
+                       help="0.0.0.0 also lets other computers in your network open it")
     show = actions.add_parser("show", help="print the settings of an index, combined with the defaults")
     show.add_argument("config")
     status = actions.add_parser("status", help="show the last outcome of each step")

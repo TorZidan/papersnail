@@ -13,17 +13,22 @@ SITE = Path(__file__).resolve().parents[1] / "site"
 
 
 def destinations(folder) -> list:
-    return sorted({cfg.steps["publish"]["destination"] for cfg in _configs(folder)})
+    return sorted({cfg.steps["publish"]["destination"] for cfg in configs(folder)})
 
 
 def write_pages(folder, destination: str, target: Path, publishing: str = None):
-    """Writes the pages for one destination. `publishing` is the index that is being published right now."""
+    """Writes the pages for one destination. `publishing` is the index that is being published right now.
+
+    Without a destination, they list all indexes that have been built, published or not.
+    """
     indices, home = [], None
-    for cfg in _configs(folder):
+    for cfg in configs(folder):
         store = StateStore(cfg.state)
         state = store.load("index")
         published = cfg.name == publishing or store.load("publish").get("destination") == destination
-        if cfg.steps["publish"]["destination"] != destination or not published or "files" not in state:
+        if "files" not in state:
+            continue
+        if destination and (cfg.steps["publish"]["destination"] != destination or not published):
             continue
         home = home or cfg.home
         site = cfg.steps["index"]["site"]
@@ -33,7 +38,8 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
                         "file_count": state["files"], "searchable_count": state["pages"],
                         "last_change_date": state["date"]})
     if not indices:
-        raise StepError(f"No index has been published to {destination} yet")
+        raise StepError(f"No index has been published to {destination} yet" if destination
+                        else f"No index in {folder} has been built yet")
     indices.sort(key=lambda index: index["label"].lower())
     target.mkdir(parents=True, exist_ok=True)
     (target / "index.html").write_bytes(fill_template(SITE / "home.html", {
@@ -50,7 +56,8 @@ def viewer_page(indices) -> bytes:
     return fill_template(SITE / "pdf-viewer.html", {"SOURCES": sources})
 
 
-def _configs(folder):
+def configs(folder):
+    """The settings of all indexes in the folder."""
     for path in index_files(folder):
         try:
             yield load_config(path)

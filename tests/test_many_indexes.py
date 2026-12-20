@@ -1,15 +1,17 @@
 """Tests of the shared defaults, the check for conflicts, and run-all."""
 import contextlib
+import http.client
 import io
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import yaml
 
-from indexer import runner
+from indexer import runner, serve
 from indexer.config import check_conflicts, load_config
 from indexer.errors import ConfigError
 from tests.test_pipeline import PAGEFIND, make_pdf
@@ -184,6 +186,40 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertNotIn("[index] done", out + err)
         self.assertEqual(self.command("home", self.configs)[0], 0)
         self.assertIn('"label": "One", "description": "The \\u003cfirst>"', page.read_text())
+
+    def test_serve_local(self):
+        self.assertEqual(self.command("serve-local", self.configs, "--port", 0)[0], 1)  # nothing has been built yet
+        self.command("run", self.configs / "one.yaml")
+        self.command("run", self.configs / "two.yaml", "--until", "index")  # not published
+        server = serve.make_server(self.configs, "127.0.0.1", 0)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+
+        def get(path, method="GET"):
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+            self.addCleanup(connection.close)
+            connection.request(method, path)
+            response = connection.getresponse()
+            return response.status, response.read()
+
+        status, page = get("/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'"page": "index-one.html"', page)
+        self.assertIn(b'"page": "index-two.html"', page)
+        self.assertEqual(get("/index.html?x=1"), (200, page))
+        self.assertEqual(get("/", "HEAD"), (200, b""))
+        for name in ("index-two.html", "index/two/pagefind-entry.json", "pdf/two/two.pdf"):
+            self.assertEqual(get(f"/{name}?query=x"), (200, (self.dir / "indices/two/output" / name).read_bytes()), name)
+        self.assertEqual(get("/pdf/two/%74wo.pdf")[0], 200)
+        self.assertIn(b'"files_path": "pdf/two"', get("/pdf-viewer.html")[1])
+        with contextlib.redirect_stderr(io.StringIO()):
+            for path in ("/pdf/two/", "/pdf/two", "/pdf/two/none.pdf", "/pdf/two/../../../one.yaml", "/pdf/two/%2e%2e/%2e%2e/x",
+                         "//etc/passwd", "/one.yaml", "/%00", "/how.html"):
+                self.assertEqual(get(path)[0], 404, path)
+            busy = self.command("serve-local", self.configs, "--port", server.server_port)
+        self.assertEqual(busy[0], 1)
+        self.assertIn("Cannot start the web server", busy[2])
 
     def test_shared_pages(self):
         self.defaults["home"] = {"title": "All <of> it", "how_page": "about.html"}
