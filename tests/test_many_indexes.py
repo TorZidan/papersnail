@@ -187,6 +187,36 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertEqual(self.command("home", self.configs)[0], 0)
         self.assertIn('"label": "One", "description": "The \\u003cfirst>"', page.read_text())
 
+    def test_folder_is_suggested(self):
+        def ask(*answers, terminal=True, places=self.dir):
+            with mock.patch("sys.stdin.isatty", return_value=terminal), mock.patch("pathlib.Path.cwd", return_value=places), \
+                    mock.patch.object(runner, "PROJECT", places), mock.patch("builtins.input", side_effect=answers) as asked, \
+                    mock.patch.object(runner, "_run", return_value=0) as ran:
+                code, out, err = self.command("run-all")
+            return code, sorted(call.args[0].name for call in ran.call_args_list), [c.args[0] for c in asked.call_args_list], out + err
+
+        (self.dir / "other").mkdir()
+        (self.dir / "other/compose.yaml").write_text("services: {}")  # of another program
+        question = "Do you want to run for folder 'configs'? [Y/n] "
+        self.assertEqual(ask("y")[:3], (0, ["one", "two"], [question]))
+        self.assertEqual(ask("")[:3], (0, ["one", "two"], [question]))
+        self.assertEqual(ask("what", "YES")[:3], (0, ["one", "two"], [question] * 2))
+        self.assertEqual(ask("n")[:2], (0, []))
+        self.assertEqual(ask(EOFError)[:2], (0, []))
+        self.assertEqual(ask(KeyboardInterrupt)[:2], (130, []))
+        code, ran, asked, text = ask(terminal=False)
+        self.assertEqual((code, ran, asked), (2, [], []))
+        self.assertIn("run-all configs", text)
+        self.assertEqual(ask(places=self.dir / "source")[:3], (2, [], []))
+
+        shutil.copytree(self.configs, self.dir / "a-configs")
+        (self.dir / "a-configs/two.yaml").unlink()
+        code, ran, asked, text = ask("0", "3", "x", "1")
+        self.assertEqual((code, ran, len(asked)), (0, ["one"], 4))
+        self.assertIn("  1. a-configs\n  2. configs\n", text)
+        self.assertEqual(ask("2")[1], ["one", "two"])
+        self.assertEqual(ask("q")[:2], (0, []))
+
     def test_serve_local(self):
         self.assertEqual(self.command("serve-local", self.configs, "--port", 0)[0], 1)  # nothing has been built yet
         self.command("run", self.configs / "one.yaml")

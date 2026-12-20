@@ -332,6 +332,9 @@ pipeline.py show CONFIG                   print the settings, combined with the 
 pipeline.py status CONFIG                 last run, pending work, failed files, files without text
 ```
 
+Without `FOLDER`, the commands suggest the folders with settings that they find in the current folder and beside `pipeline.py`.
+They ask before they start. If nobody can answer, such as in cron, they stop with an error.
+
 `run-all` accepts `--until`, `--retry-failed`, `--dry-run` and `--quiet`. If an index fails, the others still run, and a
 summary is printed at the end.
 

@@ -51,7 +51,8 @@ just build        # the result is target/release/pagefind
 
 ## Getting started
 
-1. Copy the example settings. Git ignores the `configs` folder, so your settings stay private.
+1. Copy the example settings. Git ignores the `configs` folder, and those whose name ends with
+   `-configs`, so your settings stay private.
 
    ```bash
    cp -r examples/bitsavers configs
@@ -121,6 +122,8 @@ pipeline.py show CONFIG                   print the settings, combined with the 
 pipeline.py home FOLDER                   upload the pages shared by all indexes
 pipeline.py serve-local FOLDER            show all indexes in your browser, without publishing anything
 ```
+
+Without `FOLDER`, these commands look for folders with settings, and ask which one to use.
 
 `pipeline.py run --help` lists the other options. To update everything daily from cron, with mail only if there is a problem:
 

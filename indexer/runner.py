@@ -12,7 +12,7 @@ from pathlib import Path
 import yaml
 
 from . import home, serve
-from .config import STEP_NAMES, check_conflicts, index_files, load_config
+from .config import STEP_NAMES, check_conflicts, find_folders, index_files, load_config
 from .errors import ConfigError, StepError
 from .progress import ConsoleHandler, Progress
 from .state import StateStore
@@ -22,6 +22,7 @@ from .steps.extract import FEW_CHARS
 OK, FAILED, BAD_CONFIG, ALREADY_RUNNING, SOME_FILES_FAILED = range(5)
 INTERRUPTED = 130  # As the shell reports a program stopped with Ctrl-C.
 LOGS_TO_KEEP = 30
+PROJECT = Path(__file__).resolve().parents[1]
 
 
 class Context:
@@ -37,6 +38,18 @@ class Context:
 
 def main(argv=None) -> int:
     args = _parse(argv)
+    if "folder" in args and args.folder is None:
+        try:
+            args.folder = _ask_for_folder(args.action)
+        except ConfigError as e:
+            print(e, file=sys.stderr)
+            return BAD_CONFIG
+        except KeyboardInterrupt:
+            print(file=sys.stderr)
+            return INTERRUPTED
+        if args.folder is None:
+            print("Nothing was done.", file=sys.stderr)
+            return OK
     if args.action == "run-all":
         return _run_all(args)
     if args.action == "home":
@@ -56,6 +69,38 @@ def main(argv=None) -> int:
         print(yaml.safe_dump(cfg.as_dict(), sort_keys=False, allow_unicode=True), end="")
         return OK
     return _run(cfg, args)
+
+
+def _ask_for_folder(action):
+    """Suggests the folders with settings. Returns None if the user does not want any of them."""
+    places = [Path.cwd(), PROJECT]
+    folders = find_folders(places)
+    if not folders:
+        raise ConfigError(f"Found no folder with settings in {' or '.join(sorted({str(p) for p in places}))}. "
+                          f"Please name it: pipeline.py {action} FOLDER")
+    names = [str(f.relative_to(Path.cwd())) if Path.cwd() in f.parents else str(f) for f in folders]
+    if not sys.stdin.isatty():  # Nobody can answer, such as in cron.
+        raise ConfigError(f"Please name the folder with the settings, such as: pipeline.py {action} {names[0]}")
+    try:
+        if len(folders) == 1:
+            while True:
+                answer = input(f"Do you want to run for folder '{names[0]}'? [Y/n] ").strip().lower()
+                if answer in ("", "y", "yes"):
+                    return str(folders[0])
+                if answer in ("n", "no"):
+                    return None
+        print("Folders with settings:")
+        for number, name in enumerate(names, 1):
+            print(f"  {number}. {name}")
+        while True:
+            answer = input(f"Enter a number from 1 to {len(names)}, or q to quit: ").strip().lower()
+            if answer in ("q", "quit"):
+                return None
+            if answer.isascii() and answer.isdigit() and 1 <= int(answer) <= len(names):
+                return str(folders[int(answer) - 1])
+    except EOFError:  # Ctrl-D
+        print()
+        return None
 
 
 def _home(args) -> int:
@@ -148,8 +193,9 @@ def _parse(argv):
     which.add_argument("--from", dest="first", choices=STEP_NAMES, help="start with this step")
     run.add_argument("--force", choices=STEP_NAMES, action="append", default=[],
                      help="run this step even if nothing has changed (can be repeated)")
+    folder_help = "the folder with the settings; without it, you can choose one"
     run_all = actions.add_parser("run-all", help="run every index in a folder, one after another")
-    run_all.add_argument("folder")
+    run_all.add_argument("folder", nargs="?", help=folder_help)
     for each in (run, run_all):
         each.add_argument("--until", choices=STEP_NAMES, help="stop after this step")
         each.add_argument("--retry-failed", action="store_true", help="retry the files whose extraction failed")
@@ -157,10 +203,10 @@ def _parse(argv):
         each.add_argument("--quiet", action="store_true", help="print only problems")
     run_all.set_defaults(only=None, first=None, force=[])
     home_page = actions.add_parser("home", help="upload the pages shared by all indexes, such as after editing them")
-    home_page.add_argument("folder")
+    home_page.add_argument("folder", nargs="?", help=folder_help)
     home_page.add_argument("--preview", metavar="DIR", help="write it to a local folder instead")
     local = actions.add_parser("serve-local", help="show all indexes in your browser, without publishing anything")
-    local.add_argument("folder")
+    local.add_argument("folder", nargs="?", help=folder_help)
     local.add_argument("--port", type=int, default=8080)
     local.add_argument("--bind", metavar="ADDRESS", default="127.0.0.1",
                        help="0.0.0.0 also lets other computers in your network open it")

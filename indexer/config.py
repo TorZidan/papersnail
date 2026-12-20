@@ -172,6 +172,24 @@ def index_files(folder) -> list:
                   if p.suffix in (".yaml", ".yml") and p.name != DEFAULTS_FILE and not p.name.startswith("."))
 
 
+def find_folders(places) -> list:
+    """The folders with settings of indexes, among the direct subfolders of these places."""
+    found = []
+    for place in places:
+        for folder in sorted(p for p in Path(place).iterdir() if p.is_dir() and not p.name.startswith(".")):
+            if folder.resolve() not in [f.resolve() for f in found] and _has_settings(folder):
+                found.append(folder)
+    return found
+
+
+def _has_settings(folder) -> bool:
+    """Other YAML files, such as those of other programs, do not count."""
+    try:
+        return any("name" in data and "steps" in data for data in map(_read, index_files(folder)))
+    except (ConfigError, OSError):
+        return False
+
+
 def check_conflicts(path, cfg: Config):
     """Refuses an index that shares its name, folder or published folders with another one beside it.
 
