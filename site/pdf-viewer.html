@@ -582,6 +582,9 @@
         const pageScales = new Map();        // pageNum -> scale the page placeholder was sized with
         const renderedPages = new Set();     // pageNums whose canvas is fully rendered
         const pageRenderTasks = new Map();   // pageNum -> in-flight render task
+        // At most this many pages stay drawn. Each one takes up to 32 MB, so drawing every page that the visitor
+        // has seen could use gigabytes, and on phones pages would turn blank. The pages farthest away are released.
+        const MAX_DRAWN_PAGES = 10;
         let pageDivsArray = [];              // .pdf-page divs in page order
         let pagesIntersectionObserver = null;
         let pendingMatchScrollPage = -1;     // pageNum for which the first search match should be scrolled into view once it's rendered
@@ -635,7 +638,10 @@
                         textDivs: textDivs
                     });
                     await textLayer.promise;
-                    if (task.cancelled) return;
+                    if (task.cancelled) {
+                        if (!pageRenderTasks.has(pageNum)) textLayerDiv.innerHTML = ''; // unless it is being drawn again
+                        return;
+                    }
 
                     pageTextDivs.set(pageNum, textDivs);
 
@@ -655,12 +661,46 @@
 
                     applyHighlightingOnPage(pageNum);
                     if (pendingMatchScrollPage === pageNum) maybeScrollToFirstMatch(pageNum); // make the first match visible if it is below the fold
+                    releaseFarPages();
                 } catch (err) {
                     if (err.name !== 'RenderingCancelledException' && !task.cancelled) console.error(err);
                 } finally {
                     if (pageRenderTasks.get(pageNum) === task) pageRenderTasks.delete(pageNum);
                 }
             })();
+        };
+
+        // Stops drawing a page, or forgets its drawing. It is drawn again when it comes near the visible area.
+        const releasePage = (pageNum) => {
+            const task = pageRenderTasks.get(pageNum);
+            if (task) {
+                task.cancelled = true;
+                if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
+                pageRenderTasks.delete(pageNum);
+            }
+            const canvas = pageCanvases.get(pageNum);
+            canvas.width = 0; // frees the memory of the drawing
+            canvas.height = 0;
+            pageTextLayers.get(pageNum).innerHTML = '';
+            [renderedPages, pageTextDivs, pageItemToSpan].forEach(x => x.delete(pageNum));
+            const placeholder = pageDivs.get(pageNum).querySelector('.page-placeholder');
+            if (placeholder) placeholder.style.display = '';
+        };
+
+        // Releases the drawings of the pages farthest from the current page, until at most MAX_DRAWN_PAGES are left.
+        const releaseFarPages = () => {
+            if (renderedPages.size <= MAX_DRAWN_PAGES) return;
+            const near = viewerContainer.getBoundingClientRect();
+            const isNearView = (pageDiv) => {
+                const r = pageDiv.getBoundingClientRect();
+                return r.bottom > near.top - 1000 && r.top < near.bottom + 1000; // well beyond the observer's 300px
+            };
+            const farthestFirst = [...renderedPages].sort((a, b) => Math.abs(b - currentPageNum) - Math.abs(a - currentPageNum));
+            for (const pageNum of farthestFirst) {
+                if (renderedPages.size <= MAX_DRAWN_PAGES) break;
+                if (pageRenderTasks.has(pageNum) || isNearView(pageDivs.get(pageNum))) continue; // not while being drawn
+                releasePage(pageNum);
+            }
         };
 
         const reapplyHighlightingToRenderedPages = () => {
@@ -703,14 +743,13 @@
 
             // 2. Map spans (itemIndex) to their corresponding words in the global index
             const spanDataMap = new Map();
-            parsed_text_of_pdf_doc.forEach((wordObj, globalIdx) => {
-                if (wordObj.pageNumber === pageNum) {
-                    if (!spanDataMap.has(wordObj.itemIndex)) {
-                        spanDataMap.set(wordObj.itemIndex, []);
-                    }
-                    spanDataMap.get(wordObj.itemIndex).push({ globalIdx, wordObj });
-                }
-            });
+            // Only the words of this page: looking through the whole document for each page was slow for large files.
+            const [firstWord, endWord] = pageWordRanges.get(pageNum) || [0, 0];
+            for (let globalIdx = firstWord; globalIdx < endWord; globalIdx++) {
+                const wordObj = parsed_text_of_pdf_doc[globalIdx];
+                if (!spanDataMap.has(wordObj.itemIndex)) spanDataMap.set(wordObj.itemIndex, []);
+                spanDataMap.get(wordObj.itemIndex).push({ globalIdx, wordObj });
+            }
 
             // 3. Process each affected span and reconstruct its HTML
             const itemToSpan = pageItemToSpan.get(pageNum);
@@ -1284,10 +1323,12 @@
 
         let stillIndexingTheText = true;
         let parsed_text_of_pdf_doc = [];
+        let pageWordRanges = new Map(); // pageNum -> [first, last + 1]: where the words of the page are in parsed_text_of_pdf_doc
         const build_parsed_text_of_pdf_doc = async (pdfDoc) => {
             stillIndexingTheText = true;
             searchResultsList.innerHTML = '<li style="cursor: default;">Indexing the PDF document, please wait...</li>';
             parsed_text_of_pdf_doc = [];
+            pageWordRanges = new Map();
             const maxPagNumToIndex = (pdfDoc.numPages > 2000)? 2000 : pdfDoc.numPages;
             if (pdfDoc.numPages > maxPagNumToIndex) {
                 console.log(`Will index only the first ${maxPagNumToIndex} pages of the ${pdfDoc.numPages} pages in the PDF document.`);
@@ -1295,6 +1336,7 @@
             for (let i = 1; i <= maxPagNumToIndex; i++) {
                 const page = await pdfDoc.getPage(i);
                 const textContentOnPage = await page.getTextContent();
+                const firstWord = parsed_text_of_pdf_doc.length;
                 textContentOnPage.items.forEach((textDiv, index) => {
                     let strValue = textDiv.str || '\n';
                     const div_text_split = strValue.trim().split(/[\s.-]+/);
@@ -1311,6 +1353,7 @@
                         });
                     }
                 });
+                pageWordRanges.set(i, [firstWord, parsed_text_of_pdf_doc.length]);
             }
             stillIndexingTheText = false;
         }
@@ -1382,20 +1425,19 @@
         };
 
         /**
-         * Set up lazy rendering PDF page: observe all page divs and render a page the first time
-         * it enters (or comes within 300px of) the visible area of viewerContainer.
-         * Each page div is unobserved right after being triggered, so a page is rendered
-         * at most once until the next rebuild. Any previously created observer is
-         * disconnected first.
+         * Set up lazy rendering PDF page: observe all page divs and render a page when it enters
+         * (or comes within 300px of) the visible area of viewerContainer, unless it is drawn already.
+         * A page that leaves that area while it is being drawn is not drawn. Pages that are far away
+         * are released by releaseFarPages(). Any previously created observer is disconnected first.
          */
         const setupPagesIntersectionObserver = () => {
             if (pagesIntersectionObserver) pagesIntersectionObserver.disconnect();
             pagesIntersectionObserver = new IntersectionObserver((entries) => {
                 entries.forEach(entry => {
-                    if (entry.isIntersecting) {
-                        renderPage(parseInt(entry.target.dataset.pageNumber, 10));
-                        pagesIntersectionObserver.unobserve(entry.target);
-                    }
+                    const pageNum = parseInt(entry.target.dataset.pageNumber, 10);
+                    if (entry.isIntersecting) renderPage(pageNum);
+                    // A page that is scrolled past before it is drawn is not drawn: this matters when paging quickly.
+                    else if (pageRenderTasks.has(pageNum)) releasePage(pageNum);
                 });
             }, { root: viewerContainer, rootMargin: '300px 0px' });
             pageDivsArray.forEach(div => pagesIntersectionObserver.observe(div));
