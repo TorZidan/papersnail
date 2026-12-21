@@ -8,6 +8,9 @@
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     
+    <!-- Start early what the PDF download waits for: the PDF.js worker, and the connection to where most files are. -->
+    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" as="script">
+    <link rel="preconnect" href="https://archive.org" crossorigin>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css">
 
@@ -561,17 +564,36 @@
             return widthScale; // 'fit-width' (default)
         };
 
-        const updateUrlParam = (paramName, paramValue) => {
+        // The address keeps the page and the search, so that it can be shared or reloaded. It is changed at most
+        // every URL_UPDATE_INTERVAL ms: Safari refuses more than 100 changes in 30 seconds, with an error, and
+        // scrolling through a large document changes the page much more often.
+        const URL_UPDATE_INTERVAL = 500;
+        const pendingUrlParams = new Map(); // name -> new value, or null to remove it
+        let urlUpdateTimer = null, lastUrlUpdate = -Infinity;
+
+        const applyUrlParams = () => {
+            urlUpdateTimer = null;
+            lastUrlUpdate = performance.now();
             const url = new URL(window.location.href);
-            url.searchParams.set(paramName, paramValue);
-            history.replaceState({}, '', url.toString());
+            pendingUrlParams.forEach((value, name) => {
+                if (value === null) url.searchParams.delete(name); else url.searchParams.set(name, value);
+            });
+            pendingUrlParams.clear();
+            if (url.href === window.location.href) return;
+            try {
+                history.replaceState(history.state, '', url.href);
+            } catch (err) {
+                console.warn('Cannot update the address', err); // The next change tries again.
+            }
         };
 
-        const removeUrlParam = (paramName) => {
-            const url = new URL(window.location.href);
-            url.searchParams.delete(paramName);
-            history.replaceState({}, '', url.toString());
+        const setUrlParam = (paramName, paramValue) => {
+            pendingUrlParams.set(paramName, paramValue);
+            if (urlUpdateTimer !== null) return;
+            urlUpdateTimer = setTimeout(applyUrlParams, Math.max(0, lastUrlUpdate + URL_UPDATE_INTERVAL - performance.now()));
         };
+        const updateUrlParam = (paramName, paramValue) => setUrlParam(paramName, String(paramValue));
+        const removeUrlParam = (paramName) => setUrlParam(paramName, null);
 
         let lastSearchResults = new Map(); 
         const pageDivs = new Map();          // pageNum -> .pdf-page div
@@ -1537,7 +1559,8 @@
         };
 
         if (pdfDocUrl) {
-            searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...</li>';
+            // Until the first data arrives, which can take several seconds. Then showDownloadProgress() shows the MB.
+            searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...<br>Waiting for the server to respond</li>';
             document.body.style.cursor = 'wait';
             loadPdf().then(async (_pdfDoc) => {
                 isPdfOpen = true;
