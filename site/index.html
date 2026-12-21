@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-pf-theme="dark">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -92,25 +92,25 @@
             transition: box-shadow 0.2s ease-in-out;
         }
 
+        /* A clear outline, so that keyboard users see where they are. */
         .pagefind-ui__search-input:focus {
-            outline: none !important;
+            outline: 2px solid #1a3d8f !important;
+            outline-offset: 1px;
             border-color: #adb5bd !important;
             box-shadow: 0 3px 8px rgba(0,0,0,0.1);
         }
 
         /* Style for the search options injected below the search box */
         .search-options {
-            margin-top: 8px; 
-            font-size: 1.0em; 
-            display: flex !important; 
+            margin-top: 8px;
+            font-size: 1.0em;
+            display: flex !important;
             visibility: visible !important;
-            color: inherit;
             position: relative;
             z-index: 10;
-            align-items: center; 
-            gap: 5px; 
-            color:black;
-            
+            align-items: center;
+            gap: 5px;
+            color: black;
         }
 
         /* Results Summary Message */
@@ -146,7 +146,7 @@
             color: #1a0dab !important; /* Standard search blue or change to #212529 for full grayscale */
             text-decoration: none !important;
             font-size: 1.2rem !important;
-            word-break: break-all; /* Ensures long PDF names wrap to a new line [cite: 156] */
+            word-break: break-all; /* Ensures long PDF names wrap to a new line */
             overflow-wrap: anywhere;
         }
 
@@ -226,8 +226,10 @@
             }
 
             const FIRST_RESULTS = 20, MORE_RESULTS = 100;
-            const search_ui = new PagefindUI({ 
-                verbose: false, // Does not do anything. 
+            // Whether the exact phrase checkbox is checked, and the text of the last search, as given to Pagefind.
+            let exactPhraseCheckboxState = false;
+            let lastSearchTerm = '';
+            const search_ui = new PagefindUI({
                 element: "#search-container",
                 pageSize: FIRST_RESULTS, // Each result shown downloads the text of its file: in the DEC index 0.9 MB for 20.
                 showSubResults: true,
@@ -255,7 +257,12 @@
                     } else {
                         url.searchParams.delete('exact');
                     }
-                    history.replaceState({}, '', url.toString());
+                    lastSearchTerm = term;
+                    try {
+                        history.replaceState({}, '', url.toString());
+                    } catch (err) {
+                        // Safari refuses more than 100 changes of the address in 30 seconds. The search goes on.
+                    }
 
                     // Instruct Pagefind to do an exact text match search by wrapping the term in double quotes.
                     return exactPhraseCheckboxState ? `"${term}"` : term;
@@ -269,12 +276,9 @@
                     // The text of "x.pdf" is in "x.pdf.html".
                     const transformedPath = files_path + result.url.replace(/\.html$/, '');
         
-                    // Grab the current search term from the searchInputElement text field.
-                    const rawSearchTerm = searchInputElement.value.trim();
-                     let term = rawSearchTerm.replace(/\u200B/g, '').trim();
-                    // Remove any existing double-quotes to allow for double-quoting if exact phrase is enabled; Pagefind will further clean up the "term" from any punctuation, we don't need to.
-                    term = term.replace(/['"]/g, '').trim();
-                    
+                    // The text of the search that found this result, even if the visitor has typed more since.
+                    const term = lastSearchTerm;
+
                     // Construct the result URL to point to the pdf viewer
                     result.url = 'pdf-viewer.html?' + `file=${encodeURIComponent(transformedPath)}&query=${encodeURIComponent(term)}` + (exactPhraseCheckboxState? '&exact=' : '');
 
@@ -354,7 +358,7 @@
             if (searchForm) {
                 const checkboxDiv = document.createElement("div");
                 checkboxDiv.className = "search-options";
-                checkboxDescription = "When checked, show only results that contain the exact search text (and its relevant 'stems', like plurals)";
+                const checkboxDescription = "When checked, show only results that contain the exact search text (and its relevant 'stems', like plurals)";
                 checkboxDiv.innerHTML = `
                     <input type="checkbox" id="exact-phrase-checkbox" name="exact-phrase-checkbox" title="${checkboxDescription}">
                     <label for="exact-phrase-checkbox" style="cursor: pointer;" title="${checkboxDescription}">Exact phrase</label>
@@ -390,10 +394,6 @@
                 });
             }
 
-            const searchInputElement = document.querySelector(".pagefind-ui__search-input");
-
-            // Track the state of the exact phrase checkbox. "true" means "the checkbox is currently checked".
-            let exactPhraseCheckboxState = false;
             // Doing this once, at page load:
             const params = new URLSearchParams(window.location.search);
             if (params.has('exact') || !params.has('query')) {

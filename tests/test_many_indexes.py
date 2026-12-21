@@ -158,13 +158,13 @@ class ManyIndexesTest(unittest.TestCase):
         page = self.dir / "site/index.html"
         self.command("run", self.configs / "one.yaml")
         self.command("run", self.configs / "two.yaml", "--until", "index")
-        self.assertIn('"page": "index-one.html"', page.read_text())
+        self.assertIn('<a href="index-one.html">', page.read_text())
         self.assertNotIn("index-two.html", page.read_text())
         self.command("run", self.configs / "two.yaml")
         text = page.read_text()
-        self.assertIn('"page": "index-one.html"', text)
-        self.assertIn('"page": "index-two.html"', text)
-        self.assertIn('"file_count": 1', text)
+        self.assertIn('<a href="index-one.html">', text)
+        self.assertIn('<a href="index-two.html">', text)
+        self.assertIn('title="1 of them are searchable; the others have no text">1</td>', text)
         self.assertNotIn("@@", text)
 
         # Other indexes that only check for work do not change it, and "home" restores it.
@@ -178,7 +178,7 @@ class ManyIndexesTest(unittest.TestCase):
     def test_names_and_descriptions_need_no_new_index(self):
         self.command("run", self.configs / "one.yaml")
         page = self.dir / "site/index.html"
-        self.assertIn('"label": "L", "description": ""', page.read_text())
+        self.assertIn('<a href="index-one.html">L</a></td><td class="number"', page.read_text())  # no "About" column
         path = self.configs / "one.yaml"
         data = yaml.safe_load(path.read_text())
         data["steps"]["index"]["site"].update(name="One", description="The <first>")
@@ -191,7 +191,8 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertIn('<meta name="description" content="Full-text search of 1 PDF documents at L: The &lt;first&gt;.">', search_page)
         self.assertIn("<title>One – Shared title</title>", search_page)
         self.assertEqual(self.command("home", self.configs)[0], 0)
-        self.assertIn('"label": "One", "description": "The \\u003cfirst>"', page.read_text())
+        self.assertIn('<th>About</th>', page.read_text())
+        self.assertIn('<a href="index-one.html">One</a></td><td>The &lt;first&gt;</td>', page.read_text())
 
     def test_folder_is_suggested(self):
         def ask(*answers, terminal=True, places=self.dir):
@@ -241,8 +242,8 @@ class ManyIndexesTest(unittest.TestCase):
 
         status, page = get("/")
         self.assertEqual(status, 200)
-        self.assertIn(b'"page": "index-one.html"', page)
-        self.assertIn(b'"page": "index-two.html"', page)
+        self.assertIn(b'<a href="index-one.html">', page)
+        self.assertIn(b'<a href="index-two.html">', page)
         self.assertEqual(get("/index.html?x=1"), (200, page))
         self.assertEqual(get("/", "HEAD"), (200, b""))
         for name in ("index-two.html", "index/two/pagefind-entry.json", "pdf/two/two.pdf"):
@@ -285,11 +286,15 @@ class ManyIndexesTest(unittest.TestCase):
         for icon in home.ICONS:
             self.assertEqual((self.dir / "site" / icon).read_bytes(), (home.SITE / icon).read_bytes())
         home_page = (self.dir / "site/index.html").read_text()
-        self.assertIn('const page_title = "All \\u003cof> it";', home_page)
         # Title, description and heading are in the HTML itself, for search engines; texts are escaped.
         self.assertIn("<title>All &lt;of&gt; it</title>", home_page)
         self.assertIn('<meta name="description" content="Full-text search of 2 PDF documents: L, L.">', home_page)
         self.assertIn("<h1 id=\"heading\">All &lt;of&gt; it</h1>", home_page)
+        # The links to the search pages are in the HTML itself too.
+        self.assertIn('<a href="index-one.html">L</a>', home_page)
+        self.assertIn('<a href="index-two.html">L</a>', home_page)
+        self.assertIn('<p><a href="how.html">How it works</a></p>', home_page)
+        self.assertNotIn("@@", home_page)
         self.assertIn('const how_page = "how.html";', (self.dir / "site/index-one.html").read_text())
         viewer = (self.dir / "site/pdf-viewer.html").read_text()
         for name in ("one", "two"):

@@ -31,6 +31,22 @@ def head_markup(title, description, source_label, source_url) -> dict:
             "HEADING_HTML": heading(title, source_label, source_url)}
 
 
+def index_table(indices) -> dict:
+    """The head and the rows of the home page's table of indexes, as HTML. They are in the page itself, and not
+    made by JavaScript, so that search engines see the links to the search pages."""
+    has_descriptions = any(index["description"] for index in indices)
+    about = "<th>About</th>" if has_descriptions else ""
+    head = f'<tr><th>Documents</th>{about}<th class="number">Files</th><th class="date">Last updated</th></tr>'
+    rows = []
+    for index in indices:
+        searchable = f"{index['searchable_count']:,} of them are searchable; the others have no text"
+        description = f"<td>{html.escape(index['description'])}</td>" if has_descriptions else ""
+        rows.append(f'<tr><td><a href="{html.escape(index["page"])}">{html.escape(index["label"])}</a></td>{description}'
+                    f'<td class="number" title="{searchable}">{index["file_count"]:,}</td>'
+                    f'<td class="date">{html.escape(index["last_change_date"])}</td></tr>')
+    return {"TABLE_HEAD_HTML": head, "TABLE_ROWS_HTML": "\n                ".join(rows)}
+
+
 def destinations(folder) -> list:
     return sorted({cfg.steps["publish"]["destination"] for cfg in configs(folder)})
 
@@ -65,10 +81,10 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
     source = f" from {home['source_label']}" if home["source_label"] else ""
     description = (f"Full-text search of {total:,} PDF documents{source}: "
                    + ", ".join(index["label"] for index in indices) + ".")
-    (target / "index.html").write_bytes(fill_template(SITE / "home.html", {
-        "PAGE_TITLE": home["title"], "SOURCE_LABEL": home["source_label"], "SOURCE_URL": home["source_url"],
-        "HOW_PAGE": "how.html" if home["how_page"] else "", "INDICES": indices},
-        head_markup(home["title"], description, home["source_label"], home["source_url"])))
+    markup = head_markup(home["title"], description, home["source_label"], home["source_url"])
+    (target / "index.html").write_bytes(fill_template(SITE / "home.html", {}, {
+        **markup, **index_table(indices),
+        "HOW_HTML": '<p><a href="how.html">How it works</a></p>' if home["how_page"] else ""}))
     (target / "pdf-viewer.html").write_bytes(viewer_page(indices))
     for icon in ICONS:
         (target / icon).write_bytes((SITE / icon).read_bytes())
