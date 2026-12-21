@@ -425,6 +425,9 @@
         const MAX_PIXEL_RATIO = 2;
         const MAX_CANVAS_PIXELS = 8e6;
         const PAGE_IMAGE_WIDTH = 800; // Approximate width in pixels to ask for. Larger images are sharper, but slower.
+        // Only this many pages of a document are searched, to limit the memory and the time to read the text.
+        const MAX_PAGES_TO_SEARCH = 2000;
+        const MAX_RESULT_PAGES = 1000; // At most this many pages are listed in the search results.
 
         // Text from a PDF file must never be inserted as HTML: it could contain tags, or even a script.
         const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1044,6 +1047,12 @@
 
             for (const [pageNumber, matchesOnPage] of lastSearchResults) {
                 if (searchId !== currentSearchId) break;
+                if (numPagesFound === MAX_RESULT_PAGES) {
+                    const limitLi = document.createElement('li');
+                    limitLi.innerHTML = `<div style="font-weight: bold; margin-bottom: 4px;">Too many matches. Stopping at ${MAX_RESULT_PAGES} matching pages.</div>`;
+                    searchResultsList.appendChild(limitLi);
+                    break;
+                }
                 
                 if (firstSearchResultPageNum === -1) firstSearchResultPageNum = pageNumber;
                 lastSearchResultPageNum = pageNumber;
@@ -1088,17 +1097,16 @@
                     li.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                     updateSearchSidebarActiveState(currentPageNum);
                 }
-
-                if (numPagesFound > 1000) {
-                    const limitLi = document.createElement('li');
-                    limitLi.innerHTML = `<div style="font-weight: bold; margin-bottom: 4px;">Too many matches. Stopping at 1000 matching pages.</div>`;
-                    searchResultsList.appendChild(limitLi);
-                    break;
-                }
             }
 
             if (numPagesFound === 0) {
                 searchResultsList.innerHTML = '<li style="cursor: default; color: #aaa;">No matches found.</li>';
+            }
+            if (pdfDoc && pdfDoc.numPages > MAX_PAGES_TO_SEARCH) {
+                const note = document.createElement('li');
+                note.style.cssText = 'cursor: default; color: #aaa;';
+                note.textContent = `Only the first ${MAX_PAGES_TO_SEARCH} of the ${pdfDoc.numPages} pages are searched.`;
+                searchResultsList.appendChild(note);
             }
             if (searchId === currentSearchId) reapplyHighlightingToRenderedPages(); // (re)apply or clear highlighting on all already-rendered pages
         };
@@ -1351,7 +1359,7 @@
             searchResultsList.innerHTML = '<li style="cursor: default;">Indexing the PDF document, please wait...</li>';
             parsed_text_of_pdf_doc = [];
             pageWordRanges = new Map();
-            const maxPagNumToIndex = (pdfDoc.numPages > 2000)? 2000 : pdfDoc.numPages;
+            const maxPagNumToIndex = Math.min(pdfDoc.numPages, MAX_PAGES_TO_SEARCH);
             if (pdfDoc.numPages > maxPagNumToIndex) {
                 console.log(`Will index only the first ${maxPagNumToIndex} pages of the ${pdfDoc.numPages} pages in the PDF document.`);
             }
