@@ -8,12 +8,14 @@
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     
-    <!-- Start early what the PDF download waits for: the PDF.js worker, and the connection to where most files are. -->
-    <!-- The integrity checksums make the browser refuse the PDF.js files if the CDN ever serves changed ones. -->
-    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" as="fetch" crossorigin="anonymous" integrity="sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw==">
+    <!-- PDF.js, the "legacy" build, which works in browsers of the last few years; the other one needs the newest.
+         Its two files are fetched by the script below, with their checksums, so that the browser refuses changed
+         ones. These preloads start the downloads early, with the same checksums, together with the connection to
+         where most PDF files are. To upgrade PDF.js, change the version and the checksums here and in PDFJS below,
+         also those of the WebAssembly files. -->
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.min.mjs" as="fetch" crossorigin="anonymous" integrity="sha384-8Nzt4NtLKsO5Ksqwrdc+JzLh0297H8590bi0lcBPKcMRxReio/DNZsRsiBMZydqe">
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.worker.min.mjs" as="fetch" crossorigin="anonymous" integrity="sha384-h2OX4gf3I6e1sZFfB/7wpAKzqaygzUba1e7GWT5x1gZqWrNDRIrSERQHlEFPSfu+">
     <link rel="preconnect" href="https://archive.org" crossorigin>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" integrity="sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css" crossorigin="anonymous" integrity="sha512-tze+o/xG0w3yxxE8xe32piisVvI/LfcEuf6LW7lFLUxhio2SfFQ9mQ0TqB0avvonmxUXT7/l8+fnWkR03u85fQ==">
 
     <style>
         body {
@@ -242,33 +244,57 @@
             background-color: #4CAF50;
         }
 
+        /* The text layer: invisible text over each page, which can be selected and is highlighted when found.
+           These are the rules of PDF.js's pdf_viewer.css (Apache License 2.0) that it needs: PDF.js places and sizes
+           each piece of text with --total-scale-factor, --font-height, --scale-x and --rotate. */
         .textLayer {
             position: absolute;
-            left: 0;
-            top: 0;
-            right: 0;
-            bottom: 0;
-            overflow: hidden;
-            opacity: 1; 
+            inset: 0;
+            overflow: clip;
+            opacity: 1;
             line-height: 1;
+            text-align: initial;
+            letter-spacing: normal;
+            word-spacing: normal;
+            -webkit-text-size-adjust: none;
+            text-size-adjust: none;
+            forced-color-adjust: none;
+            transform-origin: 0 0;
+            --min-font-size: 1;
+            --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+            --min-font-size-inv: calc(1 / var(--min-font-size));
         }
 
-        .textLayer span {
-            color: transparent; 
+        .textLayer :is(span, br) {
+            color: transparent;
             position: absolute;
             white-space: pre;
             cursor: text;
             transform-origin: 0% 0%;
-            background-color: transparent; 
         }
 
-        .highlight {
-            background-color: rgba(255, 255, 0, 0.6) !important;
-            color: transparent !important;
-            mix-blend-mode: multiply;
-            display: inline-block;
-            transform: scale(1.0, 1.0); 
+        .textLayer > :not(.markedContent),
+        .textLayer .markedContent span:not(.markedContent) {
             z-index: 1;
+            --font-height: 0;
+            font-size: calc(var(--text-scale-factor) * var(--font-height));
+            --scale-x: 1;
+            --rotate: 0deg;
+            transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+        }
+
+        .textLayer .markedContent { display: contents; }
+
+        .textLayer ::selection { background: rgba(0, 0, 255, 0.25); color: transparent; }
+
+        /* A word that was searched for, inside a piece of text. It takes the size and place of the text around it. */
+        .textLayer span.search-hit {
+            position: static !important;
+            font-size: inherit !important;
+            transform: none !important;
+            background-color: rgba(255, 255, 0, 0.6);
+            color: transparent;
+            mix-blend-mode: multiply;
             border-radius: 1px;
         }
 
@@ -407,15 +433,40 @@
     </div>
 
     <script>
-        // The worker, which reads the PDF files, is fetched here with its checksum (the preload above has the same
-        // one), because a worker that PDF.js loads by itself cannot be checked. PDF.js then starts it from a copy.
-        const pdfWorkerReady = fetch('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js', { integrity: 'sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw==' })
-            .then(response => {
-                if (!response.ok) throw new Error('Cannot load PDF.js: ' + response.status);
-                return response.blob();
-            })
-            .then(blob => {
-                pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([blob], { type: 'text/javascript' }));
+        // PDF.js is fetched with its checksums (the same as in the preloads above), and started from copies: a module
+        // or a worker that the browser loads by itself from the CDN would not be checked.
+        const PDFJS = {
+            // Scanned pages are often JBIG2 or JPEG 2000 images, which PDF.js decodes with these WebAssembly files.
+            wasm: {
+                'jbig2.wasm': 'sha384-iaCfit7ahDwR6i0sUBtQtjqoUs/cixFPu1hRkl4j14vBZ9WWoGkJhy0wQ9N9P5ED',
+                'openjpeg.wasm': 'sha384-zUaz4HmvfKEHP9lus9TOMat1FFL0UcpbPw5V11mhoW2ma/L1IDw03o1QQqv7AkF2',
+            },
+            wasmFolder: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/wasm/',
+            library: ['https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.min.mjs', 'sha384-8Nzt4NtLKsO5Ksqwrdc+JzLh0297H8590bi0lcBPKcMRxReio/DNZsRsiBMZydqe'],
+            worker: ['https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/legacy/build/pdf.worker.min.mjs', 'sha384-h2OX4gf3I6e1sZFfB/7wpAKzqaygzUba1e7GWT5x1gZqWrNDRIrSERQHlEFPSfu+'],
+        };
+        const fetchChecked = async ([url, integrity]) => {
+            const response = await fetch(url, { integrity });
+            if (!response.ok) throw new Error('Cannot load PDF.js: ' + response.status);
+            return URL.createObjectURL(new Blob([await response.blob()], { type: 'text/javascript' }));
+        };
+        let pdfjsLib = null;
+
+        // Gives PDF.js the files that it asks for, such as the image decoders, each checked with its checksum. Without
+        // this, PDF.js would load them itself, unchecked, and as a fallback even JavaScript versions of the decoders.
+        class CheckedBinaryData {
+            async fetch({ kind, filename }) {
+                const integrity = kind === 'wasmUrl' && Object.hasOwn(PDFJS.wasm, filename) && PDFJS.wasm[filename];
+                if (!integrity) throw new Error(`Not available: ${kind} ${filename}`);
+                const response = await fetch(PDFJS.wasmFolder + filename, { integrity });
+                if (!response.ok) throw new Error(`Cannot load ${filename}: ${response.status}`);
+                return new Uint8Array(await response.arrayBuffer());
+            }
+        }
+        const pdfjsReady = Promise.all([fetchChecked(PDFJS.library), fetchChecked(PDFJS.worker)])
+            .then(async ([library, worker]) => {
+                pdfjsLib = await import(library);
+                pdfjsLib.GlobalWorkerOptions.workerSrc = worker;
             });
 
         // Set to false to make page-to-page navigation instant (no smooth-scroll animation)
@@ -617,6 +668,8 @@
         const MAX_DRAWN_PAGES = 10;
         let pageDivsArray = [];              // .pdf-page divs in page order
         let pagesIntersectionObserver = null;
+        const pendingDrawStarts = new Map();  // pageNum -> timer that starts drawing the page, see DRAW_START_DELAY
+        const DRAW_START_DELAY = 100;         // ms that a page has to stay near the visible area before it is drawn
         let pendingMatchScrollPage = -1;     // pageNum for which the first search match should be scrolled into view once it's rendered
 
         const renderPage = (pageNum) => {
@@ -629,7 +682,7 @@
             const canvas = document.createElement('canvas');
             canvas.className = 'pdf-canvas';
 
-            const task = { cancelled: false, renderTask: null };
+            const task = { cancelled: false, renderTask: null, textLayer: null };
             pageRenderTasks.set(pageNum, task);
 
             (async () => {
@@ -648,7 +701,9 @@
                     canvas.style.width = viewport.width + 'px';
                     canvas.style.height = viewport.height + 'px';
                     textLayerDiv.innerHTML = '';
-                    textLayerDiv.style.setProperty('--scale-factor', scale);
+                    textLayerDiv.style.setProperty('--total-scale-factor', scale);
+                    textLayerDiv.style.setProperty('--scale-round-x', '1px'); // PDF.js sizes the layer with these
+                    textLayerDiv.style.setProperty('--scale-round-y', '1px');
 
                     task.renderTask = page.render({
                         canvasContext: canvas.getContext('2d'), viewport: viewport,
@@ -668,14 +723,9 @@
                     pageDiv.querySelector('.page-image')?.remove();
 
                     const textContent = await page.getTextContent();
-                    const textDivs = [];
-                    const textLayer = pdfjsLib.renderTextLayer({
-                        textContentSource: textContent,
-                        container: textLayerDiv,
-                        viewport: viewport,
-                        textDivs: textDivs
-                    });
-                    await textLayer.promise;
+                    task.textLayer = new pdfjsLib.TextLayer({ textContentSource: textContent, container: textLayerDiv, viewport });
+                    await task.textLayer.render();
+                    const textDivs = task.textLayer.textDivs;
                     if (task.cancelled) {
                         if (!pageRenderTasks.has(pageNum)) textLayerDiv.innerHTML = ''; // unless it is being drawn again
                         return;
@@ -701,7 +751,7 @@
                     if (pendingMatchScrollPage === pageNum) maybeScrollToFirstMatch(pageNum); // make the first match visible if it is below the fold
                     releaseFarPages();
                 } catch (err) {
-                    if (err.name !== 'RenderingCancelledException' && !task.cancelled) console.error(err);
+                    if (!['RenderingCancelledException', 'AbortException'].includes(err.name) && !task.cancelled) console.error(err);
                 } finally {
                     if (pageRenderTasks.get(pageNum) === task) pageRenderTasks.delete(pageNum);
                 }
@@ -714,6 +764,7 @@
             if (!task) return;
             task.cancelled = true;
             if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
+            if (task.textLayer) task.textLayer.cancel();
             pageRenderTasks.delete(pageNum);
         };
 
@@ -753,7 +804,7 @@
             const divs = pageTextDivs.get(pageNum);
             if (!divs) return;
             divs.forEach(span => {
-                span.querySelectorAll('.highlight').forEach(h => {
+                span.querySelectorAll('.search-hit').forEach(h => {
                     // Capture the parent first: after replaceChild() the highlight span
                     // is detached and h.parentNode is null.
                     const parent = h.parentNode;
@@ -821,7 +872,7 @@
                     if (!isDelimiter && cleaned.length > 0 && wordPointer < wordsInSpan.length) {
                         const currentWordMeta = wordsInSpan[wordPointer];
                         if (matchingGlobalIndices.has(currentWordMeta.globalIdx)) {
-                            newHtml += `<span class="highlight">${escapeHtml(token)}</span>`;
+                            newHtml += `<span class="search-hit">${escapeHtml(token)}</span>`;
                         } else {
                             newHtml += escapeHtml(token);
                         }
@@ -1385,9 +1436,8 @@
         };
 
         const openPdf = async (url) => {
-            await pdfWorkerReady;
-            // isEvalSupported: false protects against fonts that run code (CVE-2024-4367, in PDF.js before 4.2.67).
-            const task = pdfjsLib.getDocument({ url, isEvalSupported: false });
+            await pdfjsReady;
+            const task = pdfjsLib.getDocument({ url, BinaryDataFactory: CheckedBinaryData });
             task.onProgress = showDownloadProgress;
             return await task.promise;
         };
@@ -1505,14 +1555,41 @@
          * A page that leaves that area while it is being drawn is not drawn. Pages that are far away
          * are released by releaseFarPages(). Any previously created observer is disconnected first.
          */
+        const isOnScreen = (pageNum) => {
+            const r = pageDivs.get(pageNum).getBoundingClientRect(), view = viewerContainer.getBoundingClientRect();
+            return r.bottom > view.top && r.top < view.bottom;
+        };
+
+        // Starts drawing the page after DRAW_START_DELAY. The pages on the screen go first: one just above or below
+        // it waits until they are drawn, because the worker decodes one page at a time.
+        const scheduleDrawing = (pageNum) => {
+            pendingDrawStarts.set(pageNum, setTimeout(() => {
+                const screenIsWaiting = !isOnScreen(pageNum) && [...pageDivs.keys()].some(n =>
+                    n !== pageNum && (pendingDrawStarts.has(n) || pageRenderTasks.has(n)) && isOnScreen(n));
+                if (screenIsWaiting) { scheduleDrawing(pageNum); return; }
+                pendingDrawStarts.delete(pageNum);
+                renderPage(pageNum);
+            }, DRAW_START_DELAY));
+        };
+
         const setupPagesIntersectionObserver = () => {
             if (pagesIntersectionObserver) pagesIntersectionObserver.disconnect();
+            pendingDrawStarts.forEach(timer => clearTimeout(timer));
+            pendingDrawStarts.clear();
             pagesIntersectionObserver = new IntersectionObserver((entries) => {
                 entries.forEach(entry => {
                     const pageNum = parseInt(entry.target.dataset.pageNumber, 10);
-                    if (entry.isIntersecting) renderPage(pageNum);
+                    if (entry.isIntersecting) {
+                        // Drawn only if it stays near the visible area for a moment. Dragging the scrollbar passes
+                        // hundreds of pages, and the PDF.js worker would decode each of their images, one after
+                        // the other, before the page where the visitor stops (that took a minute in Firefox).
+                        if (!pendingDrawStarts.has(pageNum)) scheduleDrawing(pageNum);
+                        return;
+                    }
+                    clearTimeout(pendingDrawStarts.get(pageNum));
+                    pendingDrawStarts.delete(pageNum);
                     // A page that is scrolled past before it is drawn is not drawn: this matters when paging quickly.
-                    else if (pageRenderTasks.has(pageNum)) releasePage(pageNum);
+                    if (pageRenderTasks.has(pageNum)) releasePage(pageNum);
                 });
             }, { root: viewerContainer, rootMargin: '300px 0px' });
             pageDivsArray.forEach(div => pagesIntersectionObserver.observe(div));
@@ -1526,11 +1603,7 @@
          */
         const rebuildAllPages = async () => {
             const keepPageNum = currentPageNum; // remember where we are: rebuilding the pages resets the scroll position to the top
-            pageRenderTasks.forEach(task => {
-                task.cancelled = true;
-                if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
-            });
-            pageRenderTasks.clear();
+            [...pageRenderTasks.keys()].forEach(cancelDrawing);
             if (!await buildPagePlaceholders()) return;
             setupPagesIntersectionObserver();
             scrollToPage(keepPageNum, false); // restore the view on the same page (e.g. after toggling the sidebar or resizing the window)
