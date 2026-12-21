@@ -175,6 +175,15 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertEqual(self.command("home", self.configs)[0], 0)
         self.assertEqual(page.read_text(), text)
 
+    def test_home_description_names_the_largest_indexes_that_fit(self):
+        indices = [{"label": f"Index number {n}", "file_count": n} for n in range(1, 21)]
+        text = home.home_description({"source_label": "Example.org"}, indices)
+        self.assertLessEqual(len(text), home.DESCRIPTION_LENGTH)
+        self.assertTrue(text.startswith("Full-text search of 210 PDF documents from Example.org: Index number 20, Index number 19,"), text)
+        self.assertRegex(text, r" and \d+ more\.$")
+        short = home.home_description({"source_label": ""}, indices[:2])
+        self.assertEqual(short, "Full-text search of 3 PDF documents: Index number 2, Index number 1.")
+
     def test_names_and_descriptions_need_no_new_index(self):
         self.command("run", self.configs / "one.yaml")
         page = self.dir / "site/index.html"

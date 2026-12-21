@@ -31,6 +31,23 @@ def head_markup(title, description, source_label, source_url) -> dict:
             "HEADING_HTML": heading(title, source_label, source_url)}
 
 
+DESCRIPTION_LENGTH = 155  # Search engines show about this many characters of a page's description.
+
+
+def home_description(home, indices) -> str:
+    """Such as "Full-text search of 24,413 PDF documents from Bitsavers.org: DEC, Magazines, Apple and 17 more.": the
+    largest indexes first, as many as fit in DESCRIPTION_LENGTH."""
+    total = sum(index["file_count"] for index in indices)
+    source = f" from {home['source_label']}" if home["source_label"] else ""
+    start = f"Full-text search of {total:,} PDF documents{source}: "
+    labels = [index["label"] for index in sorted(indices, key=lambda index: -index["file_count"])]
+    for count in range(len(labels), 0, -1):
+        rest = len(labels) - count
+        text = start + ", ".join(labels[:count]) + (f" and {rest} more" if rest else "") + "."
+        if len(text) <= DESCRIPTION_LENGTH or count == 1:
+            return text
+
+
 def index_table(indices) -> dict:
     """The head and the rows of the home page's table of indexes, as HTML. They are in the page itself, and not
     made by JavaScript, so that search engines see the links to the search pages."""
@@ -77,11 +94,7 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
                         else f"No index in {folder} has been built yet")
     indices.sort(key=lambda index: index["label"].lower())
     target.mkdir(parents=True, exist_ok=True)
-    total = sum(index["file_count"] for index in indices)
-    source = f" from {home['source_label']}" if home["source_label"] else ""
-    description = (f"Full-text search of {total:,} PDF documents{source}: "
-                   + ", ".join(index["label"] for index in indices) + ".")
-    markup = head_markup(home["title"], description, home["source_label"], home["source_url"])
+    markup = head_markup(home["title"], home_description(home, indices), home["source_label"], home["source_url"])
     (target / "index.html").write_bytes(fill_template(SITE / "home.html", {}, {
         **markup, **index_table(indices),
         "HOW_HTML": '<p><a href="how.html">How it works</a></p>' if home["how_page"] else ""}))
