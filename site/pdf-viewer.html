@@ -420,6 +420,9 @@
         const SHOW_PAGE_IMAGES_WHILE_DOWNLOADING = true;
         const PAGE_IMAGE_WIDTH = 800; // Approximate width in pixels to ask for. Larger images are sharper, but slower.
 
+        // Text from a PDF file must never be inserted as HTML: it could contain tags, or even a script.
+        const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
         const cleanupSearchQuery = (s) => s.trim().replace(/[-.&]/g, ' ').replace(/[\p{P}\p{S}]/gu, '');
 
         const generateExactSearchQueryVariants = (s) => {
@@ -725,13 +728,13 @@
                     if (!isDelimiter && cleaned.length > 0 && wordPointer < wordsInSpan.length) {
                         const currentWordMeta = wordsInSpan[wordPointer];
                         if (matchingGlobalIndices.has(currentWordMeta.globalIdx)) {
-                            newHtml += `<span class="highlight">${token}</span>`;
+                            newHtml += `<span class="highlight">${escapeHtml(token)}</span>`;
                         } else {
-                            newHtml += token;
+                            newHtml += escapeHtml(token);
                         }
                         wordPointer++;
                     } else {
-                        newHtml += token;
+                        newHtml += escapeHtml(token);
                     }
                 });
 
@@ -924,8 +927,8 @@
                     for (let i = 0; i < text.length; i++) {
                         const wordObj = text[i];
                         // Check if the variant matches either the original word or any of its stems
-                        //const isMatch = wordObj.original_in_lowercase.startsWith(lowerVariant); // ||  wordObj.words.some(stem => stem.toLowerCase().startsWith(lowerVariant));
-                        const isMatch = wordObj.original_in_lowercase == lowerVariant;
+                        // Compare without punctuation, so that "(see" and "byte," are found, like in exact search.
+                        const isMatch = wordObj.cleaned_in_lowercase === lowerVariant;
 
                         if (isMatch) {
                             const pageNum = wordObj.pageNumber;
@@ -1002,7 +1005,7 @@
                     let excerptWords = [];
                     for (let k = startIdx; k < endIdx; k++) {
                         const wordObj = parsed_text_of_pdf_doc[k];
-                        const wordText = wordObj.original || wordObj.words[0];
+                        const wordText = escapeHtml(wordObj.original || wordObj.words[0]);
                         if (k >= m.startIndex && k < m.startIndex + m.length) {
                             excerptWords.push(`<mark style="background-color: rgba(255, 255, 0, 0.6); color: #000; padding: 0 2px; border-radius: 2px;">${wordText}</mark>`);
                         } else {
@@ -1278,7 +1281,8 @@
         };
 
         const openPdf = (url) => {
-            const task = pdfjsLib.getDocument(url);
+            // isEvalSupported: false protects against fonts that run code (CVE-2024-4367, in PDF.js before 4.2.67).
+            const task = pdfjsLib.getDocument({ url, isEvalSupported: false });
             task.onProgress = showDownloadProgress;
             return task.promise;
         };
@@ -1306,7 +1310,7 @@
                         parsed_text_of_pdf_doc.push({
                             words: [cleanedWord],
                             original: word,
-                            original_in_lowercase: word.toLowerCase(),
+                            cleaned_in_lowercase: cleanedWord.toLowerCase(),
                             pageNumber: i,
                             itemIndex: index 
                         });
@@ -1545,7 +1549,10 @@
                 document.body.style.cursor = 'default';
                 downloadProgress.hidden = true;
                 searchResultsList.innerHTML = '';
-                pagesWrapper.innerHTML = `<div style="color:white;padding:20px;">Error: ${err.message}</div>`;
+                const message = document.createElement('div');
+                message.style.cssText = 'color:white;padding:20px;';
+                message.textContent = 'Error: ' + err.message;
+                pagesWrapper.replaceChildren(message);
             });
         }
     </script>
