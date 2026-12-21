@@ -115,6 +115,10 @@ class PipelineTest(unittest.TestCase):
         page = (self.published / "index-apple.html").read_text()
         self.assertNotIn("@@", page)
         self.assertIn('const page_title = "T \\u003c1>";', page)
+        # Title, description and heading are in the HTML itself, for search engines; texts are escaped.
+        self.assertIn("<title>T &lt;1&gt;</title>", page)
+        self.assertIn('<meta name="description" content="Full-text search of 4 PDF documents at L.">', page)
+        self.assertIn('<h1>Search of <a href="https://example.org/" target="_blank" rel="noopener noreferrer">L</a> PDF documents</h1>', page)
         self.assertIn("const file_count = 4;", page)
         self.assertIn("const search_elsewhere = null;", page)
         self.assertIn('const source_url = "https://example.org/";', page)

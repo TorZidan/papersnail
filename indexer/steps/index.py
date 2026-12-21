@@ -29,9 +29,9 @@ class Index(Step):
         binary = Path(self.settings["binary"])
         if not binary.is_file():
             raise StepError(f"Pagefind is not at {binary}")
-        # The home page alone uses these two, so changing them does not need a new index.
-        site = {k: v for k, v in self.settings["site"].items() if k not in ("name", "description")}
-        return digest([{**self.settings, "site": site}, self.cfg.home, files, self._locations(), scan(self.cfg.text), file_digest(binary),
+        # The name and the description are also in the search page, for search engines: changing them only writes
+        # the pages again, as they are not part of _bundle_signature.
+        return digest([self.settings, self.cfg.home, files, self._locations(), scan(self.cfg.text), file_digest(binary),
                        [file_digest(SITE / page) for page in TEMPLATES], file_digest(Path(__file__))])
 
     def _bundle_signature(self):
@@ -128,7 +128,12 @@ class Index(Step):
             "HOME_SOURCE_LABEL": self.cfg.home["source_label"],
             "HOW_PAGE": "how.html" if self.cfg.home["how_page"] else "",
         }
-        write_if_changed(self.cfg.output / self.cfg.page, fill_template(SITE / "index.html", values))
+        about = f": {site['description']}" if site["description"] else ""
+        description = f"Full-text search of {len(files):,} PDF documents at {site['source_label']}{about}."
+        # Each search page has its own title, such as "Apple – Search of Bitsavers PDF Documents", for search results.
+        title = f"{site['name']} – {site['title']}" if site["name"] else site["title"]
+        markup = home.head_markup(title, description, site["source_label"], site["source_url"])
+        write_if_changed(self.cfg.output / self.cfg.page, fill_template(SITE / "index.html", values, markup))
         # Only for trying out output/ locally. The published one knows all indexes: see home.py.
         write_if_changed(self.cfg.output / "pdf-viewer.html", home.viewer_page(
             [{"files_path": self.cfg.files_path, "index_path": self.cfg.index_path, "source_url": site["source_url"]}]))

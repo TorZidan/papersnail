@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Search</title> <!-- Replaced by page_title below. -->
+    <title>@@TITLE_HTML@@</title>
+    <meta name="description" content="@@DESCRIPTION_HTML@@">
     <link rel="icon" href="favicon.ico" sizes="32x32">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -22,8 +23,6 @@
         const last_change_date = @@LAST_CHANGE_DATE@@;
         const home_source_label = @@HOME_SOURCE_LABEL@@; // The source of all indexes, such as "Bitsavers.org", or empty.
         const search_elsewhere = @@SEARCH_ELSEWHERE@@; // {text, url} of another search, or null. "{query}" in the url stands for the search text.
-
-        document.title = page_title;
 
         // All paths are relative, so that the site works in any folder.
         const pagefindUiCss = document.createElement('link');
@@ -194,6 +193,13 @@
             display: none !important;
         }
 
+        /* A search that failed, below the search box. See showSearchError(). */
+        #search-error {
+            margin-top: 8px;
+            color: #b02a37;
+            font-size: 0.95rem;
+        }
+
         /* Index summary at the bottom of the page */
         #index-summary {
             max-width: 700px;
@@ -205,7 +211,7 @@
     </style>
 </head>
 <body>
-    <h1>Search of <a id="source-link" target="_blank" rel="noopener noreferrer"></a> PDF documents</h1>
+    <h1>@@HEADING_HTML@@</h1>
     
     <div id="search-container"></div>
 
@@ -219,10 +225,11 @@
                 return;
             }
 
+            const FIRST_RESULTS = 20, MORE_RESULTS = 100;
             const search_ui = new PagefindUI({ 
                 verbose: false, // Does not do anything. 
                 element: "#search-container",
-                pageSize: 100,
+                pageSize: FIRST_RESULTS, // Each result shown downloads the text of its file: in the DEC index 0.9 MB for 20.
                 showSubResults: true,
                 bundlePath: new URL(index_path + '/', document.baseURI).pathname,
                 autofocus: true, // Set autofocus to true
@@ -231,6 +238,7 @@
                 },
                 // Overwrite the default search behavior to force exact text matching when the "exact phrase" checkbox is checked.
                 processTerm: function (rawSearchTerm) {
+                    showSearchError(null); // a new search
                     updateSearchElsewhere(rawSearchTerm || '');
                     if (!rawSearchTerm) {
                         return '';
@@ -286,6 +294,16 @@
                 }
             });
             
+            // "Load more results" adds MORE_RESULTS. Pagefind's button adds its page size, so that is raised for the
+            // click and set back right after: a new search shows FIRST_RESULTS again. This uses Pagefind UI's internal
+            // component, as its own triggerSearch() does. If a newer Pagefind changes it, the button adds FIRST_RESULTS.
+            document.getElementById('search-container').addEventListener('click', (e) => {
+                const component = search_ui._pfs;
+                if (!e.target.closest('.pagefind-ui__button') || !component || typeof component.$$set !== 'function') return;
+                component.$$set({ page_size: MORE_RESULTS });
+                setTimeout(() => component.$$set({ page_size: FIRST_RESULTS }), 0);
+            }, true); // before the button's own handler
+
             // Show the folder of each file above its name, because names such as "197207.pdf" say little.
             // Pagefind's UI has no place for it, so this is done each time the UI has changed the results.
             function showFolders() {
@@ -301,15 +319,13 @@
             new MutationObserver(showFolders).observe(document.getElementById('search-container'),
                 { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
 
-            // Add a global unhandledrejection listener to catch errors (including at page load) from Pagefind's internal promises
+            // A search that fails, such as when the connection drops for a moment, is shown below the search box until
+            // the next search. Pagefind does not report it otherwise: its promise fails, and nothing handles that.
             window.addEventListener('unhandledrejection', (event) => {
-                if (event.reason && event.reason.message) {
-                    displayPagefindError(event.reason.message);
-                    event.preventDefault(); // Prevent the default browser error logging
-                }
+                if (event.reason && event.reason.message) showSearchError(event.reason.message);
             });
 
-            // Function to display the error message on the screen
+            // Shown in the middle of the page when the search cannot work at all: Pagefind could not be loaded.
             function displayPagefindError(message) {
                 const errorDiv = document.createElement('div');
                 errorDiv.style.cssText = `
@@ -326,7 +342,10 @@
                     text-align: center;
                     z-index: 1000;
                 `;
-                errorDiv.innerHTML = `<strong>Error loading the search functionality:</strong><br>${message}<br><br>Please ensure the search index files are correctly generated and accessible.`;
+                const title = document.createElement('strong');
+                title.textContent = 'Error loading the search functionality:';
+                errorDiv.append(title, document.createElement('br'), message, document.createElement('br'), document.createElement('br'),
+                    'Please ensure the search index files are correctly generated and accessible.');
                 document.body.appendChild(errorDiv);
             }
 
@@ -400,15 +419,27 @@
 
     <script>
         // Show the values of the constants defined in the <head> script.
-        const sourceLink = document.getElementById('source-link');
-        if (source_url) sourceLink.href = source_url;
         document.getElementById('how-link').href = how_page;
         document.getElementById('how').hidden = !how_page;
-        sourceLink.textContent = source_label;
         document.getElementById('file-count').textContent = file_count.toLocaleString('en-US');
         document.getElementById('files-size').textContent = files_size_mb.toLocaleString('en-US');
         document.getElementById('index-size').textContent = index_size_mb.toLocaleString('en-US');
         document.getElementById('last-change-date').textContent = last_change_date;
+
+        // A message below the search box when a search fails, or none (null).
+        function showSearchError(message) {
+            let line = document.getElementById('search-error');
+            if (!line && message === null) return;
+            if (!line) {
+                line = document.createElement('div');
+                line.id = 'search-error';
+                line.setAttribute('role', 'alert');
+                const options = document.querySelector('.search-options');
+                if (options) options.after(line); else document.getElementById('search-container').prepend(line);
+            }
+            line.textContent = message === null ? '' : 'The search failed: ' + message.replace(/\.?$/, '.') + ' Please try again.';
+            line.hidden = message === null;
+        }
 
         // The link to another search takes the current search text along.
         function updateSearchElsewhere(rawSearchTerm) {

@@ -75,14 +75,19 @@ def link_ok(link: Path, target: str) -> bool:
     return link.is_symlink() and os.readlink(link) == target
 
 
-def fill_template(template: Path, values: dict) -> bytes:
-    """Replaces each @@NAME@@ in a page with the value as JavaScript source."""
+def fill_template(template: Path, values: dict, markup: dict = None) -> bytes:
+    """Replaces each @@NAME@@ in a page with the value as JavaScript source, and each @@NAME@@ of markup with
+    that HTML as it is: its texts must already be escaped, with html.escape()."""
     page = template.read_text(encoding="utf-8")
     for key, value in values.items():
         if f"@@{key}@@" not in page:
             raise StepError(f"{template} has no @@{key}@@")
         # A "<" is escaped, as "</script>" in a text would end the script.
         page = page.replace(f"@@{key}@@", json.dumps(value).replace("<", "\\u003c"))
+    for key, value in (markup or {}).items():
+        if f"@@{key}@@" not in page:
+            raise StepError(f"{template} has no @@{key}@@")
+        page = page.replace(f"@@{key}@@", value)
     return page.encode("utf-8")
 
 

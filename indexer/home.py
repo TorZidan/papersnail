@@ -16,6 +16,21 @@ SITE = Path(__file__).resolve().parents[1] / "site"
 ICONS = ("favicon.ico", "favicon.svg", "apple-touch-icon.png")
 
 
+def heading(title, source_label, source_url) -> str:
+    """The heading of a page, as HTML: "Search of <link to the source> PDF documents", or else the title."""
+    if source_label and source_url:
+        link = f'<a href="{html.escape(source_url)}" target="_blank" rel="noopener noreferrer">{html.escape(source_label)}</a>'
+        return f"Search of {link} PDF documents"
+    return html.escape(title)
+
+
+def head_markup(title, description, source_label, source_url) -> dict:
+    """The title, the description and the heading of a page, as HTML, so that search engines see them without
+    running the page's JavaScript."""
+    return {"TITLE_HTML": html.escape(title), "DESCRIPTION_HTML": html.escape(description),
+            "HEADING_HTML": heading(title, source_label, source_url)}
+
+
 def destinations(folder) -> list:
     return sorted({cfg.steps["publish"]["destination"] for cfg in configs(folder)})
 
@@ -46,9 +61,14 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
                         else f"No index in {folder} has been built yet")
     indices.sort(key=lambda index: index["label"].lower())
     target.mkdir(parents=True, exist_ok=True)
+    total = sum(index["file_count"] for index in indices)
+    source = f" from {home['source_label']}" if home["source_label"] else ""
+    description = (f"Full-text search of {total:,} PDF documents{source}: "
+                   + ", ".join(index["label"] for index in indices) + ".")
     (target / "index.html").write_bytes(fill_template(SITE / "home.html", {
         "PAGE_TITLE": home["title"], "SOURCE_LABEL": home["source_label"], "SOURCE_URL": home["source_url"],
-        "HOW_PAGE": "how.html" if home["how_page"] else "", "INDICES": indices}))
+        "HOW_PAGE": "how.html" if home["how_page"] else "", "INDICES": indices},
+        head_markup(home["title"], description, home["source_label"], home["source_url"])))
     (target / "pdf-viewer.html").write_bytes(viewer_page(indices))
     for icon in ICONS:
         (target / icon).write_bytes((SITE / icon).read_bytes())

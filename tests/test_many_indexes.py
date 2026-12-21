@@ -185,7 +185,11 @@ class ManyIndexesTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(data))
         code, out, err = self.command("run", path)
         self.assertEqual(code, 0, err)
-        self.assertNotIn("[index] done", out + err)
+        # The search page shows the description to search engines, so it is written again, but Pagefind does not run.
+        self.assertIn("only the pages are updated", out + err)
+        search_page = (self.dir / "site/index-one.html").read_text()
+        self.assertIn('<meta name="description" content="Full-text search of 1 PDF documents at L: The &lt;first&gt;.">', search_page)
+        self.assertIn("<title>One – Shared title</title>", search_page)
         self.assertEqual(self.command("home", self.configs)[0], 0)
         self.assertIn('"label": "One", "description": "The \\u003cfirst>"', page.read_text())
 
@@ -280,7 +284,12 @@ class ManyIndexesTest(unittest.TestCase):
             self.assertEqual(self.command("home", self.configs)[0], 1, wrong)
         for icon in home.ICONS:
             self.assertEqual((self.dir / "site" / icon).read_bytes(), (home.SITE / icon).read_bytes())
-        self.assertIn('const page_title = "All \\u003cof> it";', (self.dir / "site/index.html").read_text())
+        home_page = (self.dir / "site/index.html").read_text()
+        self.assertIn('const page_title = "All \\u003cof> it";', home_page)
+        # Title, description and heading are in the HTML itself, for search engines; texts are escaped.
+        self.assertIn("<title>All &lt;of&gt; it</title>", home_page)
+        self.assertIn('<meta name="description" content="Full-text search of 2 PDF documents: L, L.">', home_page)
+        self.assertIn("<h1 id=\"heading\">All &lt;of&gt; it</h1>", home_page)
         self.assertIn('const how_page = "how.html";', (self.dir / "site/index-one.html").read_text())
         viewer = (self.dir / "site/pdf-viewer.html").read_text()
         for name in ("one", "two"):

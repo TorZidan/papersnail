@@ -3,7 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Search</title> <!-- Replaced by page_title below. -->
+    <!-- This page is a template: the pipeline fills in the values between double "at" signs. -->
+    <title>@@TITLE_HTML@@</title>
+    <meta name="description" content="@@DESCRIPTION_HTML@@">
     <link rel="icon" href="favicon.ico" sizes="32x32">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -15,7 +17,6 @@
         const how_page = @@HOW_PAGE@@;
         const indices = @@INDICES@@;
 
-        document.title = page_title;
     </script>
     <style>
         /* Matches the search pages */
@@ -94,7 +95,7 @@
     </style>
 </head>
 <body>
-    <h1 id="heading"></h1>
+    <h1 id="heading">@@HEADING_HTML@@</h1>
 
     <div id="content">
         <p>Choose a set of documents to search:</p>
@@ -108,17 +109,6 @@
     </div>
 
     <script>
-        const heading = document.getElementById('heading');
-        if (source_label && source_url) {
-            const link = document.createElement('a');
-            link.href = source_url;
-            link.target = '_blank';
-            link.rel = 'noopener noreferrer';
-            link.textContent = source_label;
-            heading.append('Search of ', link, ' PDF documents');
-        } else {
-            heading.textContent = page_title;
-        }
         document.getElementById('how-link').href = how_page;
         document.getElementById('how').hidden = !how_page;
 
