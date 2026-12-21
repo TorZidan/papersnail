@@ -3,16 +3,17 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PDF Reader with search and highlighting</title>
+    <title>PDF viewer</title>
     <link rel="icon" href="favicon.ico" sizes="32x32">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     
     <!-- Start early what the PDF download waits for: the PDF.js worker, and the connection to where most files are. -->
-    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" as="script">
+    <!-- The integrity checksums make the browser refuse the PDF.js files if the CDN ever serves changed ones. -->
+    <link rel="preload" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js" as="fetch" crossorigin="anonymous" integrity="sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw==">
     <link rel="preconnect" href="https://archive.org" crossorigin>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" integrity="sha512-q+4liFwdPC/bNdhUpZx6aXDx/h77yEQtn4I1slHydcbZK34nLaR3cAeYSJshoxIOq3mjEf7xJE8YWIUHMn+oCQ=="></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf_viewer.min.css" crossorigin="anonymous" integrity="sha512-tze+o/xG0w3yxxE8xe32piisVvI/LfcEuf6LW7lFLUxhio2SfFQ9mQ0TqB0avvonmxUXT7/l8+fnWkR03u85fQ==">
 
     <style>
         body {
@@ -67,15 +68,6 @@
 
         #sidebar-search-container {
             position: relative;
-        }
-
-        #search-icon {
-            position: absolute; 
-            right: 20px; 
-            pointer-events: none; 
-            color: #888; 
-            transition: opacity 0.2s; 
-            font-size: 25px;
         }
 
         #search-results {
@@ -343,7 +335,9 @@
         }
 
         button:hover { background-color: #45a049; }
-        button:focus { outline: none; }
+        /* The focus outline only for the keyboard (Tab), not after a click. */
+        button:focus:not(:focus-visible) { outline: none; }
+        button:focus-visible, input:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
         button:disabled { background-color: #666; }
 
         #page-info { font-size: 14px; }
@@ -354,10 +348,10 @@
     <div id="app-container">
         <div id="sidebar">
             <div id="sidebar-content">
-                <div id="sidebar-header">Search Results for</div>
+                <div id="sidebar-header">Search in this document</div>
                 <div id="sidebar-search-container" style="padding: 10px; border-bottom: 1px solid #1e1e1e;">
                     <div style="position: relative;">
-                        <input type="text" id="sidebar-search-input" style="width: 100%; padding: 8px; padding-right: 45px; box-sizing: border-box; background-color: #3a3d42; border: 1px solid white; color: white; border-radius: 4px;" placeholder="Search as you type ...">
+                        <input type="text" id="sidebar-search-input" style="width: 100%; padding: 8px; padding-right: 45px; box-sizing: border-box; background-color: #3a3d42; border: 1px solid white; color: white; border-radius: 4px;" placeholder="Search as you type ..." aria-label="Search in this document">
                         <button id="clear-search" style="position: absolute; right: 4px; top: 50%; transform: translateY(-50%); padding: 0 8px; font-size: 11px; height: 24px; display: none; border: none; border-radius: 4px; cursor: pointer;">Clear</button>
                     </div>
                     <div style="margin-top: 8px; display: flex; align-items: center; font-size: 12px; color: #ccc;">
@@ -381,7 +375,7 @@
                 <div class="filename-header-actions">
                     <button id="view-source" hidden>View the original</button>
                     <button id="download-pdf">Download</button>
-                    <button id="filename-header-close">X</button>
+                    <button id="filename-header-close" title="Hide this bar" aria-label="Hide this bar">X</button>
                 </div>
             </div>
             <div id="download-progress" hidden><div id="download-progress-bar"></div></div>
@@ -413,7 +407,16 @@
     </div>
 
     <script>
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        // The worker, which reads the PDF files, is fetched here with its checksum (the preload above has the same
+        // one), because a worker that PDF.js loads by itself cannot be checked. PDF.js then starts it from a copy.
+        const pdfWorkerReady = fetch('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js', { integrity: 'sha512-BbrZ76UNZq5BhH7LL7pn9A4TKQpQeNCHOo65/akfelcIBbcVvYWOFQKPXIrykE3qZxYjmDX573oa4Ywsc7rpTw==' })
+            .then(response => {
+                if (!response.ok) throw new Error('Cannot load PDF.js: ' + response.status);
+                return response.blob();
+            })
+            .then(blob => {
+                pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([blob], { type: 'text/javascript' }));
+            });
 
         // Set to false to make page-to-page navigation instant (no smooth-scroll animation)
         const SMOOTH_PAGE_TRANSITIONS = false;
@@ -961,11 +964,12 @@
         });
 
         window.addEventListener('keydown', (e) => {
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+            if (e.altKey || e.ctrlKey || e.metaKey) return; // such as Alt+Left, which is the browser's Back
             if (e.key === 'ArrowUp') { e.preventDefault(); showPrevPage(); }
             else if (e.key === 'ArrowDown') { e.preventDefault(); showNextPage(); }
             else if (e.key === 'Home') { e.preventDefault(); showFrstPage(); }
-            else if (e.key === 'End') { showLastPage(); }
+            else if (e.key === 'End') { e.preventDefault(); showLastPage(); }
             else if (e.key === 'PageDown' || e.key === 'ArrowRight') { if (showNextSearchResult()) e.preventDefault(); }
             else if (e.key === 'PageUp' || e.key === 'ArrowLeft') { if (showPrevSearchResult()) e.preventDefault(); }
         });
@@ -1027,7 +1031,6 @@
         const searchDocumentForTerm = async (searchQueryRaw, jumpToFirstPageFound, isExactPhrase) => {
             const searchQuery = cleanupSearchQuery(searchQueryRaw);
             updateUrlParam('query', searchQuery);
-            const searchId = ++currentSearchId;
 
             if (!searchQuery) {
                 searchResultsList.innerHTML = '<li style="cursor: default; color: #aaa;">No search term.</li>';
@@ -1060,7 +1063,6 @@
             searchResultsList.innerHTML = ''; 
 
             for (const [pageNumber, matchesOnPage] of lastSearchResults) {
-                if (searchId !== currentSearchId) break;
                 if (numPagesFound === MAX_RESULT_PAGES) {
                     const limitLi = document.createElement('li');
                     limitLi.innerHTML = `<div style="font-weight: bold; margin-bottom: 4px;">Too many matches. Stopping at ${MAX_RESULT_PAGES} matching pages.</div>`;
@@ -1122,7 +1124,7 @@
                 note.textContent = `Only the first ${MAX_PAGES_TO_SEARCH} of the ${pdfDoc.numPages} pages are searched.`;
                 searchResultsList.appendChild(note);
             }
-            if (searchId === currentSearchId) reapplyHighlightingToRenderedPages(); // (re)apply or clear highlighting on all already-rendered pages
+            reapplyHighlightingToRenderedPages(); // (re)apply or clear highlighting on all already-rendered pages
         };
 
         const updateSearchSidebarActiveState = (pageNum) => {
@@ -1174,16 +1176,21 @@
         });
 
         document.getElementById('download-pdf').addEventListener('click', () => {
-            if (pdfDocUrl) {
+            if (isFileOfThisSite) {
                 const link = document.createElement('a');
                 link.href = downloadUrl; link.download = pdfDocUrl.split('/').pop();
+                // Browsers ignore "download" for files of other websites, and would leave this page to show the file.
+                if (new URL(downloadUrl, window.location.href).origin !== window.location.origin) {
+                    link.target = '_blank';
+                    link.rel = 'noopener';
+                }
                 document.body.appendChild(link); link.click(); document.body.removeChild(link);
             }
         });
 
 
         let pdfDoc = null, currentPageNum = 1,
-            firstSearchResultPageNum = -1, lastSearchResultPageNum = -1, currentSearchId = 0, exactPhraseCheckboxState = false;
+            firstSearchResultPageNum = -1, lastSearchResultPageNum = -1, exactPhraseCheckboxState = false;
 
         const urlParams = new URLSearchParams(window.location.search);
         const pdfDocUrl = (urlParams.get('f') || urlParams.get('file') || urlParams.get('filename') || '').trim();
@@ -1197,7 +1204,7 @@
             const viewSourceButton = document.getElementById('view-source');
             viewSourceButton.textContent = 'View at ' + new URL(sourceDocUrl).hostname;
             viewSourceButton.hidden = false;
-            viewSourceButton.addEventListener('click', () => window.open(sourceDocUrl, '_blank'));
+            viewSourceButton.addEventListener('click', () => window.open(sourceDocUrl, '_blank', 'noopener'));
         }
         const searchQueryFromUrlParamsRaw = (urlParams.get('q') || urlParams.get('query') || '').trim();
         const pageNumUrlParam = urlParams.get('page');
@@ -1219,7 +1226,26 @@
               
         searchInput.value = searchQueryFromUrlParamsRaw;
         clearBtn.style.display = searchQueryFromUrlParamsRaw.length > 0 ? 'block' : 'none';
-        document.getElementById('filename-display').textContent = pdfDocUrl.split('/').pop();
+        const fileName = pdfDocUrl.split('/').pop();
+        document.getElementById('filename-display').textContent = fileName;
+
+        // Only the documents of this website are shown: the file has to be in the folder of one of its indexes.
+        // Relative paths there cannot lead to another website; ".." could leave the folder, so it is refused.
+        const isFileOfThisSite = Boolean(source) && !/(^|\/)\.\.?(\/|$)|%2e|\\/i.test(pdfDocUrl);
+        if (isFileOfThisSite) document.title = fileName + ' - PDF viewer';
+
+        // Shows a message in place of the document, with a link to the home page.
+        const showMessage = (text) => {
+            const message = document.createElement('div');
+            message.style.cssText = 'color:white;padding:20px;';
+            message.textContent = text + ' ';
+            const home = document.createElement('a');
+            home.href = './';
+            home.textContent = 'Go to the home page.';
+            home.style.color = '#8ab4f8';
+            message.appendChild(home);
+            pagesWrapper.replaceChildren(message);
+        };
 
         document.getElementById('filename-header-close').addEventListener('click', () => {
             document.getElementById('filename-header').style.display = 'none';
@@ -1358,11 +1384,12 @@
                 + mb(loaded) + (total ? ' of ' + mb(total) : '') + ' MB</li>';
         };
 
-        const openPdf = (url) => {
+        const openPdf = async (url) => {
+            await pdfWorkerReady;
             // isEvalSupported: false protects against fonts that run code (CVE-2024-4367, in PDF.js before 4.2.67).
             const task = pdfjsLib.getDocument({ url, isEvalSupported: false });
             task.onProgress = showDownloadProgress;
-            return task.promise;
+            return await task.promise;
         };
 
         let stillIndexingTheText = true;
@@ -1616,7 +1643,13 @@
             }
         };
 
-        if (pdfDocUrl) {
+        if (!pdfDocUrl) {
+            showMessage('No document was given.');
+            searchResultsList.innerHTML = '';
+        } else if (!isFileOfThisSite) {
+            showMessage('This document is not on this website.');
+            searchResultsList.innerHTML = '';
+        } else {
             // Until the first data arrives, which can take several seconds. Then showDownloadProgress() shows the MB.
             searchResultsList.innerHTML = '<li style="cursor: default;">Downloading the PDF document, please wait...<br>Waiting for the server to respond</li>';
             document.body.style.cursor = 'wait';
@@ -1670,10 +1703,7 @@
                 document.body.style.cursor = 'default';
                 downloadProgress.hidden = true;
                 searchResultsList.innerHTML = '';
-                const message = document.createElement('div');
-                message.style.cssText = 'color:white;padding:20px;';
-                message.textContent = 'Error: ' + err.message;
-                pagesWrapper.replaceChildren(message);
+                showMessage('Error: ' + err.message);
             });
         }
     </script>
