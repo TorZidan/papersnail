@@ -606,6 +606,8 @@
         const pageItemToSpan = new Map();    // pageNum -> Map(text item index -> text-layer span)
         const pageScales = new Map();        // pageNum -> scale the page placeholder was sized with
         const renderedPages = new Set();     // pageNums whose canvas is fully rendered
+        const stalePages = new Set();        // pageNums that show a drawing of the old size, stretched, until drawn again
+        let pageBaseSizes = [];              // [width, height] of each page at scale 1, in page order
         const pageRenderTasks = new Map();   // pageNum -> in-flight render task
         // At most this many pages stay drawn. Each one takes up to 32 MB, so drawing every page that the visitor
         // has seen could use gigabytes, and on phones pages would turn blank. The pages farthest away are released.
@@ -617,9 +619,12 @@
         const renderPage = (pageNum) => {
             if (renderedPages.has(pageNum) || pageRenderTasks.has(pageNum)) return;
             const pageDiv = pageDivs.get(pageNum);
-            const canvas = pageCanvases.get(pageNum);
             const textLayerDiv = pageTextLayers.get(pageNum);
-            if (!pageDiv || !canvas || !textLayerDiv) return;
+            if (!pageDiv || !pageCanvases.has(pageNum) || !textLayerDiv) return;
+            // Drawn on a new canvas, which replaces the old one when it is ready. Until then the old drawing
+            // (such as a stretched one after a resize) stays visible, so that the page does not flicker.
+            const canvas = document.createElement('canvas');
+            canvas.className = 'pdf-canvas';
 
             const task = { cancelled: false, renderTask: null };
             pageRenderTasks.set(pageNum, task);
@@ -649,6 +654,11 @@
                     await task.renderTask.promise;
                     if (task.cancelled) return;
 
+                    const oldCanvas = pageCanvases.get(pageNum);
+                    oldCanvas.replaceWith(canvas);
+                    oldCanvas.width = 0; // frees the memory of the old drawing
+                    pageCanvases.set(pageNum, canvas);
+                    stalePages.delete(pageNum);
                     renderedPages.add(pageNum);
                     const placeholder = pageDiv.querySelector('.page-placeholder');
                     if (placeholder) placeholder.style.display = 'none';
@@ -696,33 +706,37 @@
         };
 
         // Stops drawing a page, or forgets its drawing. It is drawn again when it comes near the visible area.
-        const releasePage = (pageNum) => {
+        const cancelDrawing = (pageNum) => {
             const task = pageRenderTasks.get(pageNum);
-            if (task) {
-                task.cancelled = true;
-                if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
-                pageRenderTasks.delete(pageNum);
-            }
+            if (!task) return;
+            task.cancelled = true;
+            if (task.renderTask) { try { task.renderTask.cancel(); } catch (err) {} }
+            pageRenderTasks.delete(pageNum);
+        };
+
+        const releasePage = (pageNum) => {
+            cancelDrawing(pageNum);
             const canvas = pageCanvases.get(pageNum);
             canvas.width = 0; // frees the memory of the drawing
             canvas.height = 0;
             pageTextLayers.get(pageNum).innerHTML = '';
-            [renderedPages, pageTextDivs, pageItemToSpan].forEach(x => x.delete(pageNum));
+            [renderedPages, stalePages, pageTextDivs, pageItemToSpan].forEach(x => x.delete(pageNum));
             const placeholder = pageDivs.get(pageNum).querySelector('.page-placeholder');
             if (placeholder) placeholder.style.display = '';
         };
 
         // Releases the drawings of the pages farthest from the current page, until at most MAX_DRAWN_PAGES are left.
         const releaseFarPages = () => {
-            if (renderedPages.size <= MAX_DRAWN_PAGES) return;
+            const drawnCount = () => renderedPages.size + stalePages.size;
+            if (drawnCount() <= MAX_DRAWN_PAGES) return;
             const near = viewerContainer.getBoundingClientRect();
             const isNearView = (pageDiv) => {
                 const r = pageDiv.getBoundingClientRect();
                 return r.bottom > near.top - 1000 && r.top < near.bottom + 1000; // well beyond the observer's 300px
             };
-            const farthestFirst = [...renderedPages].sort((a, b) => Math.abs(b - currentPageNum) - Math.abs(a - currentPageNum));
+            const farthestFirst = [...renderedPages, ...stalePages].sort((a, b) => Math.abs(b - currentPageNum) - Math.abs(a - currentPageNum));
             for (const pageNum of farthestFirst) {
-                if (renderedPages.size <= MAX_DRAWN_PAGES) break;
+                if (drawnCount() <= MAX_DRAWN_PAGES) break;
                 if (pageRenderTasks.has(pageNum) || isNearView(pageDivs.get(pageNum))) continue; // not while being drawn
                 releasePage(pageNum);
             }
@@ -1402,9 +1416,12 @@
         const buildPagePlaceholders = async (beforeSwap = () => {}) => {
             const buildId = ++currentBuildId;
             const newPages = []; // The old pages stay visible until all new ones are ready.
+            const baseSizes = [];
 
             for (let i = 1; i <= pdfDoc.numPages; i++) {
                 const page = await pdfDoc.getPage(i);
+                const base = page.getViewport({ scale: 1 });
+                baseSizes.push([base.width, base.height]);
                 const scale = getPageScale(page);
                 const viewport = page.getViewport({ scale: scale });
 
@@ -1436,8 +1453,9 @@
             }
 
             beforeSwap();
-            [pageDivs, pageCanvases, pageTextLayers, pageTextDivs, pageItemToSpan, pageScales, renderedPages].forEach(x => x.clear());
+            [pageDivs, pageCanvases, pageTextLayers, pageTextDivs, pageItemToSpan, pageScales, renderedPages, stalePages].forEach(x => x.clear());
             pageDivsArray = [];
+            pageBaseSizes = baseSizes;
             newPages.forEach(({ pageDiv, canvas, textLayerDiv, scale }, index) => {
                 const pageNum = index + 1;
                 // Keep the image of the page until the page is drawn, so that it does not flicker.
@@ -1475,10 +1493,9 @@
 
         /**
          * Rebuild the entire PDF page DOM skeleton (placeholders + intersection observer) and
-         * restore the view on the page the user was looking at. Used whenever the page
-         * layout must change: initial load, sidebar toggle, window resize (debounced),
-         * and fit-mode changes. In-flight render tasks are cancelled first so stale
-         * renders never paint into the new (empty) canvases.
+         * restore the view on the page the user was looking at. Used when the layout changes
+         * while the pages are still being built; otherwise resizeAllPages() is much faster.
+         * In-flight render tasks are cancelled first so stale renders never paint into the new pages.
          */
         const rebuildAllPages = async () => {
             const keepPageNum = currentPageNum; // remember where we are: rebuilding the pages resets the scroll position to the top
@@ -1493,7 +1510,40 @@
             updateCurrentPageFromScroll();
         };
 
-        const relayoutPages = () => { if (pdfDoc) rebuildAllPages(); else pagePreview.resize(); };
+        /**
+         * Gives every page the size of the current fit mode and window, without building the pages again: their
+         * sizes at scale 1 are known. Drawn pages keep their drawing, stretched, until they are drawn again at the
+         * new size; only the pages near the visible area are. The reading position stays the same.
+         */
+        const resizeAllPages = () => {
+            const [keepPage, keepFraction] = getReadingPosition();
+            [...pageRenderTasks.keys()].forEach(cancelDrawing); // they draw at the old size
+            pageDivs.forEach((pageDiv, pageNum) => {
+                const [width, height] = pageBaseSizes[pageNum - 1];
+                const scale = getFitScale(width, height);
+                pageScales.set(pageNum, scale);
+                pageDiv.style.width = width * scale + 'px';
+                pageDiv.style.height = height * scale + 'px';
+                if (renderedPages.has(pageNum) || stalePages.has(pageNum)) {
+                    const canvas = pageCanvases.get(pageNum);
+                    canvas.style.width = pageDiv.style.width;
+                    canvas.style.height = pageDiv.style.height;
+                    pageTextLayers.get(pageNum).innerHTML = ''; // the text is placed again when the page is drawn
+                    [renderedPages, pageTextDivs, pageItemToSpan].forEach(x => x.delete(pageNum));
+                    stalePages.add(pageNum);
+                }
+            });
+            const pageDiv = pageDivs.get(keepPage);
+            if (pageDiv) viewerContainer.scrollTop = pageDiv.offsetTop + keepFraction * pageDiv.offsetHeight;
+            updateCurrentPageFromScroll();
+            setupPagesIntersectionObserver(); // reports the pages near the visible area again, which draws them
+        };
+
+        const relayoutPages = () => {
+            if (!pdfDoc) pagePreview.resize();
+            else if (pageBaseSizes.length === pdfDoc.numPages) resizeAllPages();
+            else rebuildAllPages(); // the pages are still being built
+        };
 
         const updateCurrentPageFromScroll = () => {
             if (pageDivsArray.length === 0) return;
