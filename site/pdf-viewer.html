@@ -418,6 +418,9 @@
         // While a PDF file is being downloaded from archive.org, show images of its pages, which archive.org has ready.
         // They load much faster than the file. Set to false to show only the progress of the download.
         const SHOW_PAGE_IMAGES_WHILE_DOWNLOADING = true;
+        // Pages are drawn with up to this many pixels per CSS pixel, and at most MAX_CANVAS_PIXELS pixels per page.
+        const MAX_PIXEL_RATIO = 2;
+        const MAX_CANVAS_PIXELS = 8e6;
         const PAGE_IMAGE_WIDTH = 800; // Approximate width in pixels to ask for. Larger images are sharper, but slower.
 
         // Text from a PDF file must never be inserted as HTML: it could contain tags, or even a script.
@@ -600,12 +603,21 @@
                     const scale = pageScales.get(pageNum);
                     const viewport = page.getViewport({ scale: scale });
 
-                    canvas.width = viewport.width;
-                    canvas.height = viewport.height;
+                    // Draw with as many pixels as the screen has (more on high-resolution screens), so that text is sharp.
+                    // The canvas keeps its size on the page. Very large pages get fewer pixels, to limit the memory.
+                    const pixels = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO,
+                                            Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height)));
+                    canvas.width = Math.floor(viewport.width * pixels);
+                    canvas.height = Math.floor(viewport.height * pixels);
+                    canvas.style.width = viewport.width + 'px';
+                    canvas.style.height = viewport.height + 'px';
                     textLayerDiv.innerHTML = '';
                     textLayerDiv.style.setProperty('--scale-factor', scale);
 
-                    task.renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport });
+                    task.renderTask = page.render({
+                        canvasContext: canvas.getContext('2d'), viewport: viewport,
+                        transform: pixels === 1 ? null : [pixels, 0, 0, pixels, 0, 0],
+                    });
                     await task.renderTask.promise;
                     if (task.cancelled) return;
 
@@ -788,7 +800,8 @@
                 const textDivs = pageTextDivs.get(pageNum);
                 if (!matches || matches.length === 0 || !textDivs) return;
                 const wordObj = parsed_text_of_pdf_doc[matches[0].startIndex];
-                const span = wordObj ? textDivs[wordObj.itemIndex] : null;
+                // The spans are not in step with the text items of the page: use the map that renderPage() made.
+                const span = wordObj ? pageItemToSpan.get(pageNum)?.get(wordObj.itemIndex) : null;
                 if (!span) return;
                 await whenScrollSettles();
                 if (pendingMatchScrollPage !== pageNum) return; // the user navigated away in the meantime
@@ -917,36 +930,18 @@
             return matchesMap;
         }
 
+        // Finds every word that is one of the variants of any word of the search. One pass through the text, so the
+        // pages, and the matches on each page, are in the order of the document, and each word is found only once.
         const doNonExactSearch = (text, searchTerm) => {
             const matchesMap = new Map();
-            for (const arrayOfVariants of searchTerm) {
-                for (const variant of arrayOfVariants) {
-                    const lowerVariant = variant.toLowerCase();
-                    console.log(`Searching for variant "${lowerVariant}" in the document...`);
-
-                    for (let i = 0; i < text.length; i++) {
-                        const wordObj = text[i];
-                        // Check if the variant matches either the original word or any of its stems
-                        // Compare without punctuation, so that "(see" and "byte," are found, like in exact search.
-                        const isMatch = wordObj.cleaned_in_lowercase === lowerVariant;
-
-                        if (isMatch) {
-                            const pageNum = wordObj.pageNumber;
-                            if (!matchesMap.has(pageNum)) {
-                                matchesMap.set(pageNum, []);
-                            }
-                            // console.log(`Found a match for variant "${lowerVariant}" on page ${pageNum}`);
-                            matchesMap.get(pageNum).push({
-                                startIndex: i,
-                                length: 1, // Individual word match
-                                pageNumber: pageNum
-                            });
-                        }
-                    }
-                    // Note: do NOT stop after the first variant that matched anywhere.
-                    // Non-exact search must collect matches for ALL variants of the term
-                    // (e.g. searching "byte" must also find "bytes").
-                }
+            const variants = new Set(searchTerm.flat().map(v => v.toLowerCase()));
+            if (variants.size === 0) return matchesMap;
+            for (let i = 0; i < text.length; i++) {
+                // Compare without punctuation, so that "(see" and "byte," are found, like in exact search.
+                if (!variants.has(text[i].cleaned_in_lowercase)) continue;
+                const pageNumber = text[i].pageNumber;
+                if (!matchesMap.has(pageNumber)) matchesMap.set(pageNumber, []);
+                matchesMap.get(pageNumber).push({ startIndex: i, length: 1, pageNumber });
             }
             return matchesMap;
         };
@@ -962,7 +957,7 @@
                 lastSearchResultPageNum = -1; 
                 lastSearchResults = new Map();
                 reapplyHighlightingToRenderedPages();
-                goToPage(1);
+                updateToolbarState(); // stays on the same page
                 return;
             }
 
@@ -1537,10 +1532,13 @@
                 // stay disabled forever. Initialize their enabled/disabled state explicitly.
                 updateToolbarState();
                 (textIsReady || build_parsed_text_of_pdf_doc(pdfDoc)).then(() => {
-                    if (searchQueryFromUrlParamsRaw.length > 0) {
-                        // Do not take visitors who have started to read to another page.
+                    // The visitor may have changed the search while the text was being indexed.
+                    const query = searchInput.value.trim();
+                    if (query.length > 0) {
+                        // Do not take visitors who have started to read to another page, unless they typed a new search.
                         const hasMoved = hasMovedInPreview || !isSamePosition(getReadingPosition(), position);
-                        searchDocumentForTerm(searchQueryFromUrlParamsRaw, goesToFirstMatch && !hasMoved, exactPhraseCheckboxState);
+                        const isFromUrl = query === searchQueryFromUrlParamsRaw;
+                        searchDocumentForTerm(query, isFromUrl ? goesToFirstMatch && !hasMoved : true, exactPhraseCheckboxState);
                     } else {
                         searchResultsList.innerHTML = '<li style="cursor: default;">No search term.</li>';
                     }
