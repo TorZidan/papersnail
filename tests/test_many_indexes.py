@@ -279,6 +279,8 @@ class ManyIndexesTest(unittest.TestCase):
         self.assertEqual((self.dir / "site/how.html").read_text(), "my text")
         self.assertEqual((self.dir / "site/robots.txt").read_text(), "User-agent: *")
         self.assertFalse((self.dir / "site/sitemap.xml").exists())  # no site_url
+        self.assertNotIn("canonical", (self.dir / "site/index.html").read_text())
+        self.assertNotIn("canonical", (self.dir / "site/index-one.html").read_text())
 
         self.defaults["home"]["site_url"] = "https://example.org/docs"  # "/" is added
         self.write("defaults", self.defaults)
@@ -288,6 +290,11 @@ class ManyIndexesTest(unittest.TestCase):
         today = time.strftime("%Y-%m-%d")
         self.assertEqual(found, [(f"https://example.org/docs/{page}", today)
                                  for page in ("", "index-one.html", "index-two.html", "how.html")])
+        # The canonical address tells search engines that "/" and "/index.html" are one page.
+        self.assertIn('<link rel="canonical" href="https://example.org/docs/">', (self.dir / "site/index.html").read_text())
+        self.assertEqual(self.command("run-all", self.configs)[0], 0)
+        self.assertIn('<link rel="canonical" href="https://example.org/docs/index-one.html">',
+                      (self.dir / "site/index-one.html").read_text())
         for wrong in ("example.org", "ftp://example.org", "https://"):
             self.defaults["home"]["site_url"] = wrong
             self.write("defaults", self.defaults)

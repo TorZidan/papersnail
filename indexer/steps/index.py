@@ -132,7 +132,8 @@ class Index(Step):
         description = f"Full-text search of {len(files):,} PDF documents at {site['source_label']}{about}."
         # Each search page has its own title, such as "Apple – Search of Bitsavers PDF Documents", for search results.
         title = f"{site['name']} – {site['title']}" if site["name"] else site["title"]
-        markup = home.head_markup(title, description, site["source_label"], site["source_url"])
+        markup = home.head_markup(title, description, site["source_label"], site["source_url"],
+                                  self.cfg.home["site_url"], self.cfg.page)
         write_if_changed(self.cfg.output / self.cfg.page, fill_template(SITE / "index.html", values, markup))
         # Only for trying out output/ locally. The published one knows all indexes: see home.py.
         write_if_changed(self.cfg.output / "pdf-viewer.html", home.viewer_page(

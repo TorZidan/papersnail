@@ -24,11 +24,16 @@ def heading(title, source_label, source_url) -> str:
     return html.escape(title)
 
 
-def head_markup(title, description, source_label, source_url) -> dict:
+def head_markup(title, description, source_label, source_url, site_url="", page="") -> dict:
     """The title, the description and the heading of a page, as HTML, so that search engines see them without
-    running the page's JavaScript."""
+    running the page's JavaScript.
+
+    With the site's address, also the page's canonical address, so that search engines take "/" and "/index.html",
+    or a search page with and without "?q=...", for one page.
+    """
+    canonical = f'<link rel="canonical" href="{html.escape(site_url + urllib.parse.quote(page))}">' if site_url else ""
     return {"TITLE_HTML": html.escape(title), "DESCRIPTION_HTML": html.escape(description),
-            "HEADING_HTML": heading(title, source_label, source_url)}
+            "HEADING_HTML": heading(title, source_label, source_url), "CANONICAL_HTML": canonical}
 
 
 DESCRIPTION_LENGTH = 155  # Search engines show about this many characters of a page's description.
@@ -94,7 +99,8 @@ def write_pages(folder, destination: str, target: Path, publishing: str = None):
                         else f"No index in {folder} has been built yet")
     indices.sort(key=lambda index: index["label"].lower())
     target.mkdir(parents=True, exist_ok=True)
-    markup = head_markup(home["title"], home_description(home, indices), home["source_label"], home["source_url"])
+    markup = head_markup(home["title"], home_description(home, indices), home["source_label"], home["source_url"],
+                         home["site_url"])
     (target / "index.html").write_bytes(fill_template(SITE / "home.html", {}, {
         **markup, **index_table(indices),
         "HOW_HTML": '<p><a href="how.html">How it works</a></p>' if home["how_page"] else ""}))
